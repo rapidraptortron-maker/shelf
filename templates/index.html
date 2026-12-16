@@ -6,132 +6,165 @@
   <title>Полка — цифровой двойник книжной полки</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body class="page-index">
+<body>
+<div class="glow"></div>
 
-  <div class="glow" aria-hidden="true"></div>
+<header class="topbar">
+  <a class="brand" href="{{ url_for('index') }}">
+    <span class="brand-mark">📚</span>
+    <span>Полка</span>
+  </a>
 
-  <header class="hero">
-    <div class="hero-mark" aria-hidden="true">📚</div>
-    <h1>Полка<span>.</span></h1>
-    <p class="hero-sub">
-      Сфотографируй книжную полку — получишь её цифрового двойника:
-      корешки с настоящими цветами, каталог и статистику.
-    </p>
-  </header>
+  <div class="search-wrap">
+    <span class="search-icon">⌕</span>
+    <input id="search" class="input search" type="search" autocomplete="off"
+           placeholder="Поиск по названию, автору, жанру…" aria-label="Поиск по полке">
+  </div>
 
-  <main class="wrap">
+  <div class="topbar-actions">
+    <a class="btn ghost" href="{{ url_for('export_catalog') }}">
+      <span class="wide">Скачать каталог</span><span class="narrow">Каталог</span>
+    </a>
+    <button class="btn primary" id="addBookBtn">＋<span class="wide"> Добавить книгу</span><span class="narrow"> Книга</span></button>
+  </div>
+</header>
 
-    {% with messages = get_flashed_messages(with_categories=true) %}
-      {% if messages %}
-        <div class="flashes">
-          {% for category, message in messages %}
-            <div class="flash {{ category }}">{{ message }}</div>
-          {% endfor %}
-        </div>
-      {% endif %}
-    {% endwith %}
+<main class="wrap">
+  <section class="page-head">
+    <div class="page-title">
+      <h1>Моя полка</h1>
+      <p class="sub">Сфотографируй корешок книги — приложение распознает название,
+        заберёт цвет и поставит книгу на полку.</p>
+    </div>
+    <div class="stats" id="stats"></div>
+  </section>
 
-    <section class="upload-card">
-      <form method="post" action="{{ url_for('create_shelf') }}" enctype="multipart/form-data" id="uploadForm">
-        <label class="dropzone" id="dropzone" for="fileInput">
-          <input type="file" name="photo" id="fileInput" accept="image/jpeg,image/png,image/webp" required>
-          <div class="drop-icon" aria-hidden="true">＋</div>
-          <div class="drop-title">Перетащи фото полки сюда</div>
-          <div class="drop-sub" id="dropSub">или нажми, чтобы выбрать файл · JPG, PNG, WebP</div>
-        </label>
+  <section class="shelf-frame" aria-label="Виртуальная книжная полка">
+    <div class="shelf-rows" id="shelfRows"></div>
+    <div class="shelf-empty hidden" id="shelfEmpty">
+      <div class="empty-icon">📖</div>
+      <h2>Полка пока пуста</h2>
+      <p>Добавь первую книгу: сфотографируй корешок — и она появится здесь.</p>
+      <button class="btn primary" id="emptyAddBtn">＋ Добавить книгу</button>
+    </div>
+  </section>
+  <div class="search-info" id="searchInfo"></div>
 
-        <div class="upload-row">
-          <input type="text" name="name" maxlength="120" placeholder="Название полки (необязательно)" class="input">
-          <button type="submit" class="btn primary" id="uploadBtn">Оцифровать полку</button>
-        </div>
-      </form>
-      <p class="tiny">Фото остаётся на твоём компьютере: всё работает локально, без облака.
-        Совет: снимай полку прямо, один ряд книг — так автопоиск корешков сработает лучше всего.</p>
-    </section>
-
-    <section class="shelves-section">
-      <div class="section-head">
-        <h2>Мои полки</h2>
-        <span class="muted" id="shelfTotal">{{ shelves|length }}</span>
-      </div>
-
-      {% if shelves %}
-        <div class="shelves-grid">
-          {% for s in shelves %}
-            <a class="shelf-card" href="{{ url_for('shelf_page', shelf_id=s.id) }}">
-              <div class="shelf-thumb">
-                <img src="{{ url_for('static', filename='uploads/' ~ s.photo) }}" alt="Фото полки «{{ s.name }}»">
-                <span class="shelf-badge">
-                  {% set n = s.book_count %}
-                  {{ n }}
-                  {% if n % 10 == 1 and n % 100 != 11 %}книга{% elif 2 <= n % 10 <= 4 and not (12 <= n % 100 <= 14) %}книги{% else %}книг{% endif %}
-                </span>
-              </div>
-              <div class="shelf-card-body">
-                <h3 title="{{ s.name }}">{{ s.name }}</h3>
-                <span class="muted">Открыть полку →</span>
-              </div>
-            </a>
-          {% endfor %}
-        </div>
-      {% else %}
-        <div class="empty-card">
-          <div class="empty-icon" aria-hidden="true">🪵</div>
-          <p>Пока ни одной полки. Загрузи первое фото — и книги появятся здесь.</p>
-        </div>
-      {% endif %}
-    </section>
-  </main>
+  <section class="panel hidden" id="aboutPanel">
+    <div class="panel-head">
+      <h2>Что на полке</h2>
+      <span class="muted tiny" id="ocrHint"></span>
+    </div>
+    <div class="chips-row" id="genreChips"></div>
+    <div class="top-authors" id="topAuthors"></div>
+  </section>
 
   <footer class="site-footer">
-    «Полка» · локальное приложение · Flask + OpenCV + SQLite
+    «Полка» — цифровой двойник домашней библиотеки. Фото и данные остаются
+    на твоём компьютере, интернет не нужен.
   </footer>
+</main>
 
-  <script>
-    (function () {
-      const dropzone = document.getElementById('dropzone');
-      const input = document.getElementById('fileInput');
-      const dropSub = document.getElementById('dropSub');
-      const form = document.getElementById('uploadForm');
-      const btn = document.getElementById('uploadBtn');
+<div class="modal-backdrop hidden" id="bookModal" role="dialog" aria-modal="true"
+     aria-labelledby="modalTitle">
+  <div class="modal">
+    <h3 id="modalTitle">Новая книга</h3>
 
-      function showName(name) {
-        dropSub.textContent = 'Выбрано: ' + name;
-        dropzone.classList.add('has-file');
-      }
+    <div class="photo-block" id="photoBlock">
+      <div class="dropzone" id="dropzone" role="button" tabindex="0"
+           aria-label="Загрузить фото корешка">
+        <input type="file" id="photoInput" accept="image/jpeg,image/png,image/webp">
+        <div class="drop-inner" id="dropInner">
+          <div class="drop-icon">📷</div>
+          <div class="drop-title">Фото корешка</div>
+          <div class="drop-sub">Нажми или перетащи файл — распознаю название и цвет</div>
+        </div>
+      </div>
+      <div class="drop-preview hidden" id="dropPreview">
+        <img id="previewImg" alt="Корешок книги">
+        <div class="preview-side">
+          <div class="ocr-note" id="ocrNote"></div>
+          <button type="button" class="btn small ghost" id="replacePhotoBtn">Другое фото</button>
+        </div>
+      </div>
+      <div class="ocr-status hidden" id="ocrStatus">
+        <span class="spinner"></span> Распознаю текст на корешке…
+      </div>
+    </div>
 
-      input.addEventListener('change', function () {
-        if (input.files && input.files[0]) showName(input.files[0].name);
-      });
+    <form id="bookForm" autocomplete="off">
+      <div class="field">
+        <label for="fTitle">Название</label>
+        <input class="input" id="fTitle" maxlength="300" required
+               placeholder="Например, «Мастер и Маргарита»">
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label for="fAuthor">Автор</label>
+          <input class="input" id="fAuthor" maxlength="200" placeholder="Михаил Булгаков">
+        </div>
+        <div class="field">
+          <label for="fGenre">Жанр</label>
+          <input class="input" id="fGenre" maxlength="100" placeholder="Роман">
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label for="fYear">Год</label>
+          <input class="input" id="fYear" type="number" min="0" max="2100" placeholder="1967">
+        </div>
+        <div class="field">
+          <label>Статус</label>
+          <div class="segmented" id="statusGroup">
+            <button type="button" data-status="unread">Не прочитано</button>
+            <button type="button" data-status="reading">Читаю</button>
+            <button type="button" data-status="read">Прочитано</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label>Оценка</label>
+          <div class="stars-input" id="ratingGroup">
+            <button type="button" data-rating="1" aria-label="1 звезда">★</button>
+            <button type="button" data-rating="2" aria-label="2 звезды">★</button>
+            <button type="button" data-rating="3" aria-label="3 звезды">★</button>
+            <button type="button" data-rating="4" aria-label="4 звезды">★</button>
+            <button type="button" data-rating="5" aria-label="5 звёзд">★</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="fColor">Цвет корешка</label>
+          <div class="color-row">
+            <input type="color" id="fColor" value="#5b6b8c">
+            <span class="tiny">подставляется с фото</span>
+          </div>
+        </div>
+      </div>
+      <div class="field">
+        <label for="fNote">Заметка</label>
+        <textarea class="input" id="fNote" maxlength="2000" rows="2"
+                  placeholder="Мысли о книге, цитата, кому дал почитать…"></textarea>
+      </div>
+    </form>
 
-      ['dragenter', 'dragover'].forEach(function (evt) {
-        dropzone.addEventListener(evt, function (e) {
-          e.preventDefault();
-          dropzone.classList.add('dragging');
-        });
-      });
-      ['dragleave', 'drop'].forEach(function (evt) {
-        dropzone.addEventListener(evt, function (e) {
-          e.preventDefault();
-          dropzone.classList.remove('dragging');
-        });
-      });
-      dropzone.addEventListener('drop', function (e) {
-        const files = e.dataTransfer && e.dataTransfer.files;
-        if (files && files.length) {
-          const dt = new DataTransfer();
-          dt.items.add(files[0]);
-          input.files = dt.files;
-          showName(files[0].name);
-        }
-      });
+    <div class="modal-actions">
+      <button class="btn danger-ghost hidden" id="deleteBookBtn">Удалить</button>
+      <div class="spacer"></div>
+      <button class="btn ghost" id="cancelBtn">Отмена</button>
+      <button class="btn primary" id="saveBookBtn">Добавить на полку</button>
+    </div>
+  </div>
+</div>
 
-      form.addEventListener('submit', function () {
-        if (!input.files || !input.files.length) return;
-        btn.disabled = true;
-        btn.textContent = 'Анализирую фото…';
-      });
-    })();
-  </script>
+<div class="toast hidden" id="toast"></div>
+
+<noscript>
+  <p style="text-align:center;color:#a99a86">Для работы полки нужен JavaScript.</p>
+</noscript>
+
+<script id="initialData" type="application/json">{{ books|tojson }}</script>
+<script>window.OCR_AVAILABLE = {{ 'true' if ocr_available else 'false' }};</script>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Полка не найдена — Полка</title>
+  <title>Страница не найдена — Полка</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body class="page-index">
+<body>
   <div class="glow" aria-hidden="true"></div>
   <main class="wrap">
-    <div class="empty-card" style="margin-top:12vh">
-      <div class="empty-icon" aria-hidden="true">🕳️</div>
-      <h2>Такой полки нет</h2>
-      <p>Возможно, её удалили. Вернись на главную и загрузи фото заново.</p>
-      <p><a class="btn primary" href="{{ url_for('index') }}">На главную</a></p>
+    <div style="text-align:center;margin-top:16vh">
+      <div style="font-size:46px" aria-hidden="true">🕳️</div>
+      <h1 style="margin:12px 0 6px">Страница не найдена</h1>
+      <p class="muted">Похоже, такой страницы нет. Вернись на свою полку.</p>
+      <p style="margin-top:18px"><a class="btn primary" href="{{ url_for('index') }}">На полку</a></p>
     </div>
   </main>
 </body>

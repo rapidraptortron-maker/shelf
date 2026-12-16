@@ -4,5 +4,6 @@ __pycache__/
 data/shelf.db
 data/shelf.db-shm
 data/shelf.db-wal
+data/tessdata/
 static/uploads/*
 !static/uploads/.gitkeep
