@@ -115,6 +115,23 @@ def delete_book(conn: sqlite3.Connection, book_id: int) -> dict | None:
     return book
 
 
+def reorder_books(conn: sqlite3.Connection, ids: list[int]) -> list[dict]:
+    """Переставляет книги по списку id. Проверяет, что это те же книги."""
+    rows = conn.execute("SELECT id FROM books ORDER BY sort_order, id").fetchall()
+    existing = [int(r["id"]) for r in rows]
+    if sorted(ids) != sorted(existing) or len(ids) != len(existing):
+        raise ValueError("Список книг не совпадает с текущей полкой")
+    conn.execute("BEGIN")
+    try:
+        for order, book_id in enumerate(ids, start=1):
+            conn.execute("UPDATE books SET sort_order = ? WHERE id = ?", (order, int(book_id)))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return list_books(conn)
+
+
 def stats(conn: sqlite3.Connection) -> dict:
     total = conn.execute("SELECT COUNT(*) AS n FROM books").fetchone()["n"]
     by_status = {

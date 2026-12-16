@@ -601,3 +601,147 @@ input[type="color"] {
   .modal-actions .btn { padding: 10px 12px; font-size: 13px; }
   .segmented button { font-size: 11px; }
 }
+
+/* --- ручная рамка корешка --- */
+.preview-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.ocr-raw { color: var(--muted); }
+
+.frame-editor { margin-top: 12px; }
+.frame-hint { font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+.frame-stage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0f0c09;
+  border: 1px solid var(--line);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.frame-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 340px;
+  width: auto;
+  height: auto;
+  pointer-events: none;
+}
+.frame-box {
+  position: absolute;
+  border: 2px solid #d9a441;
+  box-shadow: 0 0 0 9999px rgba(0,0,0,0.45);
+  cursor: move;
+  min-width: 24px;
+  min-height: 24px;
+  box-sizing: border-box;
+}
+.frame-box::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1px dashed rgba(217,164,65,0.45);
+  pointer-events: none;
+}
+.frame-handle {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  background: #d9a441;
+  border: 2px solid #1d1813;
+  border-radius: 3px;
+  box-sizing: border-box;
+}
+.frame-handle.nw { left: -9px; top: -9px; cursor: nwse-resize; }
+.frame-handle.ne { right: -9px; top: -9px; cursor: nesw-resize; }
+.frame-handle.sw { left: -9px; bottom: -9px; cursor: nesw-resize; }
+.frame-handle.se { right: -9px; bottom: -9px; cursor: nwse-resize; }
+.frame-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 10px; }
+
+@media (max-width: 560px) {
+  .frame-stage img { max-height: 260px; }
+  .frame-handle { width: 22px; height: 22px; }
+  .frame-handle.nw { left: -11px; top: -11px; }
+  .frame-handle.ne { right: -11px; top: -11px; }
+  .frame-handle.sw { left: -11px; bottom: -11px; }
+  .frame-handle.se { right: -11px; bottom: -11px; }
+}
+
+/* --- сортировка и фильтры --- */
+.shelf-controls {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 18px 0 10px;
+  flex-wrap: wrap;
+}
+.controls-left { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.controls-right { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+.control { display: flex; flex-direction: column; gap: 4px; }
+.control span {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.select {
+  min-width: 150px;
+  padding: 9px 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.sort-dir {
+  min-width: 40px;
+  padding: 9px 10px;
+  font-size: 16px;
+  line-height: 1;
+}
+#filterEmpty { padding: 34px 20px 30px; }
+#filterEmpty .empty-icon { font-size: 38px; margin-bottom: 8px; }
+#filterEmpty h2 { font-size: 22px; margin-bottom: 6px; }
+
+@media (max-width: 700px) {
+  .shelf-controls { align-items: stretch; }
+  .controls-left { width: 100%; }
+  .control { flex: 1 1 140px; }
+  .select { min-width: 0; width: 100%; }
+  .controls-right { width: 100%; justify-content: space-between; margin-left: 0; }
+}
+
+/* --- перетаскивание --- */
+.spine.dragging {
+  opacity: 0.25;
+  transform: none !important;
+}
+.spine.drag-over-left {
+  box-shadow: inset 4px 0 0 var(--accent), inset -6px 0 10px rgba(0,0,0,.28), 0 8px 18px rgba(0,0,0,.35);
+}
+.spine.drag-over-right {
+  box-shadow: inset -4px 0 0 var(--accent), inset -6px 0 10px rgba(0,0,0,.28), 0 8px 18px rgba(0,0,0,.35);
+}
+.spine-ghost {
+  position: fixed;
+  z-index: 2000;
+  pointer-events: none;
+  opacity: 0.92;
+  transform: scale(1.04) rotate(-2deg);
+  box-shadow: 0 18px 40px rgba(0,0,0,.55);
+  border-radius: 3px 3px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.spine-ghost span {
+  writing-mode: vertical-rl;
+  rotate: 180deg;
+  font-size: 11px;
+  letter-spacing: .3px;
+  white-space: nowrap;
+  overflow: hidden;
+  max-height: calc(100% - 20px);
+  padding: 6px 0;
+}
+.shelf-frame.drag-active { user-select: none; -webkit-user-select: none; touch-action: none; }

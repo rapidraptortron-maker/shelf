@@ -39,6 +39,41 @@
     <div class="stats" id="stats"></div>
   </section>
 
+  <section class="shelf-controls" aria-label="Сортировка и фильтры">
+    <div class="controls-left">
+      <label class="control">
+        <span>Сортировка</span>
+        <select class="input select" id="sortBy">
+          <option value="manual">Вручную</option>
+          <option value="title">Название</option>
+          <option value="author">Автор</option>
+          <option value="year">Год</option>
+          <option value="rating">Оценка</option>
+        </select>
+      </label>
+      <button type="button" class="btn small ghost sort-dir" id="sortDirBtn" title="Направление сортировки">↑</button>
+      <label class="control">
+        <span>Статус</span>
+        <select class="input select" id="filterStatus">
+          <option value="all">Все</option>
+          <option value="unread">Не прочитано</option>
+          <option value="reading">Читаю</option>
+          <option value="read">Прочитано</option>
+        </select>
+      </label>
+      <label class="control">
+        <span>Жанр</span>
+        <select class="input select" id="filterGenre">
+          <option value="all">Все жанры</option>
+        </select>
+      </label>
+    </div>
+    <div class="controls-right">
+      <button type="button" class="btn small ghost hidden" id="resetFiltersBtn">Сбросить</button>
+      <div class="search-info" id="searchInfo"></div>
+    </div>
+  </section>
+
   <section class="shelf-frame" aria-label="Виртуальная книжная полка">
     <div class="shelf-rows" id="shelfRows"></div>
     <div class="shelf-empty hidden" id="shelfEmpty">
@@ -47,8 +82,13 @@
       <p>Добавь первую книгу: сфотографируй корешок — и она появится здесь.</p>
       <button class="btn primary" id="emptyAddBtn">＋ Добавить книгу</button>
     </div>
+    <div class="shelf-empty hidden" id="filterEmpty">
+      <div class="empty-icon">🔎</div>
+      <h2>Ничего не нашлось</h2>
+      <p>По текущим фильтрам книг нет. Попробуй сбросить фильтры или поиск.</p>
+      <button class="btn ghost" id="filterEmptyResetBtn">Сбросить фильтры</button>
+    </div>
   </section>
-  <div class="search-info" id="searchInfo"></div>
 
   <section class="panel hidden" id="aboutPanel">
     <div class="panel-head">
@@ -84,9 +124,30 @@
         <img id="previewImg" alt="Корешок книги">
         <div class="preview-side">
           <div class="ocr-note" id="ocrNote"></div>
-          <button type="button" class="btn small ghost" id="replacePhotoBtn">Другое фото</button>
+          <div class="preview-actions">
+            <button type="button" class="btn small ghost" id="manualFrameBtn">Обвести вручную</button>
+            <button type="button" class="btn small ghost" id="replacePhotoBtn">Другое фото</button>
+          </div>
         </div>
       </div>
+
+      <div class="frame-editor hidden" id="frameEditor">
+        <div class="frame-hint">Обведи корешок пальцем или мышью. Можно перетащить рамку.</div>
+        <div class="frame-stage" id="frameStage">
+          <img id="frameImg" alt="Фото для обводки">
+          <div class="frame-box" id="frameBox">
+            <span class="frame-handle nw" data-handle="nw"></span>
+            <span class="frame-handle ne" data-handle="ne"></span>
+            <span class="frame-handle sw" data-handle="sw"></span>
+            <span class="frame-handle se" data-handle="se"></span>
+          </div>
+        </div>
+        <div class="frame-actions">
+          <button type="button" class="btn small ghost" id="cancelFrameBtn">Отмена</button>
+          <button type="button" class="btn small primary" id="applyFrameBtn">Распознать выделенное</button>
+        </div>
+      </div>
+
       <div class="ocr-status hidden" id="ocrStatus">
         <span class="spinner"></span> Распознаю текст на корешке…
       </div>

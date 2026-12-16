@@ -10,9 +10,16 @@
   const el = {
     rows: $("shelfRows"),
     empty: $("shelfEmpty"),
+    filterEmpty: $("filterEmpty"),
     stats: $("stats"),
     search: $("search"),
     searchInfo: $("searchInfo"),
+    sortBy: $("sortBy"),
+    sortDirBtn: $("sortDirBtn"),
+    filterStatus: $("filterStatus"),
+    filterGenre: $("filterGenre"),
+    resetFiltersBtn: $("resetFiltersBtn"),
+    filterEmptyResetBtn: $("filterEmptyResetBtn"),
     about: $("aboutPanel"),
     genres: $("genreChips"),
     authors: $("topAuthors"),
@@ -27,6 +34,13 @@
     ocrNote: $("ocrNote"),
     ocrStatus: $("ocrStatus"),
     replacePhoto: $("replacePhotoBtn"),
+    manualFrameBtn: $("manualFrameBtn"),
+    frameEditor: $("frameEditor"),
+    frameStage: $("frameStage"),
+    frameImg: $("frameImg"),
+    frameBox: $("frameBox"),
+    cancelFrameBtn: $("cancelFrameBtn"),
+    applyFrameBtn: $("applyFrameBtn"),
     photoInput: $("photoInput"),
     form: $("bookForm"),
     title: $("fTitle"),
@@ -45,6 +59,12 @@
     toast: $("toast"),
   };
 
+  const PREFS_KEY = "shelf.prefs.v1";
+  const savedPrefs = (() => {
+    try { return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}"); }
+    catch (_) { return {}; }
+  })();
+
   const state = {
     mode: "add",
     editId: null,
@@ -53,6 +73,15 @@
     pending: null,
     busy: false,
     query: "",
+    lastFile: null,
+    frameBox: null, // {x1,y1,x2,y2} normalized
+    frameDrag: null,
+    sortBy: ["manual", "title", "author", "year", "rating"].includes(savedPrefs.sortBy) ? savedPrefs.sortBy : "manual",
+    sortDir: savedPrefs.sortDir === "desc" ? "desc" : "asc",
+    filterStatus: ["all", "unread", "reading", "read"].includes(savedPrefs.filterStatus) ? savedPrefs.filterStatus : "all",
+    filterGenre: typeof savedPrefs.filterGenre === "string" ? savedPrefs.filterGenre : "all",
+    drag: null,
+    suppressClickUntil: 0,
   };
 
   /* ---------------------------------------------------------- утилиты */
@@ -143,19 +172,139 @@
     const strip = document.createElement("i");
     strip.className = "status-strip " + (book.status || "unread");
     button.append(label, strip);
-    button.addEventListener("click", () => openEdit(book.id));
+    button.addEventListener("click", (event) => {
+      if (Date.now() < state.suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (state.drag && state.drag.started) return;
+      openEdit(book.id);
+    });
+    bindSpineDrag(button, book);
     return button;
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify({
+        sortBy: state.sortBy,
+        sortDir: state.sortDir,
+        filterStatus: state.filterStatus,
+        filterGenre: state.filterGenre,
+      }));
+    } catch (_) { /* ignore */ }
+  }
+
+  function matchesQuery(book, q) {
+    if (!q) return true;
+    const haystack = [book.title, book.author, book.genre, book.ocr_text]
+      .filter(Boolean).join(" ").toLowerCase();
+    return haystack.includes(q);
+  }
+
+  function matchesFilters(book) {
+    if (state.filterStatus !== "all" && book.status !== state.filterStatus) return false;
+    if (state.filterGenre !== "all" && (book.genre || "").trim() !== state.filterGenre) return false;
+    return true;
+  }
+
+  function sortedBooks(list) {
+    const dir = state.sortDir === "desc" ? -1 : 1;
+    const arr = list.slice();
+    const byTitle = (a, b) => (a.title || "").localeCompare(b.title || "", "ru", { sensitivity: "base" });
+    const byAuthor = (a, b) => {
+      const aa = (a.author || "").trim();
+      const bb = (b.author || "").trim();
+      if (!aa && !bb) return byTitle(a, b);
+      if (!aa) return 1;
+      if (!bb) return -1;
+      return aa.localeCompare(bb, "ru", { sensitivity: "base" }) || byTitle(a, b);
+    };
+    const byYear = (a, b) => {
+      const ya = Number(a.year) || 0;
+      const yb = Number(b.year) || 0;
+      if (!ya && !yb) return byTitle(a, b);
+      if (!ya) return 1;
+      if (!yb) return -1;
+      return (ya - yb) * dir || byTitle(a, b);
+    };
+    const byRating = (a, b) => ((Number(a.rating) || 0) - (Number(b.rating) || 0)) * dir || byTitle(a, b);
+
+    if (state.sortBy === "title") arr.sort((a, b) => byTitle(a, b) * dir);
+    else if (state.sortBy === "author") arr.sort(byAuthor);
+    else if (state.sortBy === "year") arr.sort(byYear);
+    else if (state.sortBy === "rating") arr.sort(byRating);
+    // manual: keep original order (books array order)
+    if (state.sortBy === "author" && state.sortDir === "desc") arr.reverse();
+    return arr;
+  }
+
+  function visibleBooks() {
+    const q = state.query.trim().toLowerCase();
+    return sortedBooks(books.filter((b) => matchesFilters(b) && matchesQuery(b, q)));
+  }
+
+  function refreshGenreOptions() {
+    const genres = countBy("genre").map(([g]) => g);
+    const current = state.filterGenre;
+    el.filterGenre.textContent = "";
+    const allOpt = document.createElement("option");
+    allOpt.value = "all";
+    allOpt.textContent = "Все жанры";
+    el.filterGenre.appendChild(allOpt);
+    for (const g of genres) {
+      const opt = document.createElement("option");
+      opt.value = g;
+      opt.textContent = g;
+      el.filterGenre.appendChild(opt);
+    }
+    // keep selection if still present
+    if (current !== "all" && !genres.includes(current)) {
+      const opt = document.createElement("option");
+      opt.value = current;
+      opt.textContent = current;
+      el.filterGenre.appendChild(opt);
+    }
+    el.filterGenre.value = current;
+    if (el.filterGenre.value !== current) state.filterGenre = "all";
+  }
+
+  function syncControls() {
+    el.sortBy.value = state.sortBy;
+    el.filterStatus.value = state.filterStatus;
+    el.filterGenre.value = state.filterGenre;
+    el.sortDirBtn.textContent = state.sortDir === "desc" ? "↓" : "↑";
+    el.sortDirBtn.title = state.sortDir === "desc" ? "По убыванию" : "По возрастанию";
+    const hasFilters = state.filterStatus !== "all" || state.filterGenre !== "all" || Boolean(state.query.trim()) || state.sortBy !== "manual";
+    el.resetFiltersBtn.classList.toggle("hidden", !(state.filterStatus !== "all" || state.filterGenre !== "all" || Boolean(state.query.trim())));
   }
 
   function renderShelf() {
     el.rows.querySelectorAll(".shelf-row").forEach((node) => node.remove());
 
+    const list = visibleBooks();
+    const q = state.query.trim();
+    const filteredActive = state.filterStatus !== "all" || state.filterGenre !== "all" || Boolean(q);
+
     if (!books.length) {
       el.empty.classList.remove("hidden");
+      el.filterEmpty.classList.add("hidden");
       el.rows.classList.add("hidden");
+      el.searchInfo.textContent = "";
       return;
     }
+
+    if (!list.length) {
+      el.empty.classList.add("hidden");
+      el.filterEmpty.classList.remove("hidden");
+      el.rows.classList.add("hidden");
+      el.searchInfo.textContent = `Найдено: 0 из ${books.length}`;
+      return;
+    }
+
     el.empty.classList.add("hidden");
+    el.filterEmpty.classList.add("hidden");
     el.rows.classList.remove("hidden");
 
     const width = el.rows.clientWidth || 900;
@@ -166,7 +315,7 @@
     let current = [];
     let used = 0;
 
-    for (const book of books) {
+    for (const book of list) {
       const w = spineWidth(book.aspect, rowH);
       if (current.length && used + w + gap + reserve > width) {
         rows.push(current);
@@ -197,26 +346,17 @@
       el.rows.appendChild(rowEl);
     }
 
-    applySearch(state.query);
+    if (filteredActive) {
+      el.searchInfo.textContent = `Найдено: ${list.length} из ${books.length}`;
+    } else {
+      el.searchInfo.textContent = "";
+    }
   }
 
   function applySearch(query) {
     state.query = query || "";
-    const q = state.query.trim().toLowerCase();
-    let hits = 0;
-
-    el.rows.querySelectorAll(".spine").forEach((node) => {
-      const book = books.find((b) => String(b.id) === node.dataset.id);
-      if (!book) return;
-      const haystack = [book.title, book.author, book.genre, book.ocr_text]
-        .filter(Boolean).join(" ").toLowerCase();
-      const match = !q || haystack.includes(q);
-      node.classList.toggle("dim", Boolean(q) && !match);
-      node.classList.toggle("hit", Boolean(q) && match);
-      if (match && q) hits += 1;
-    });
-
-    el.searchInfo.textContent = q ? `Найдено: ${hits} из ${books.length}` : "";
+    syncControls();
+    renderShelf();
   }
 
   function countBy(field) {
@@ -290,6 +430,8 @@
 
   function renderAll() {
     renderStats();
+    refreshGenreOptions();
+    syncControls();
     renderShelf();
     renderAbout();
   }
@@ -331,13 +473,20 @@
     el.note.value = "";
     el.color.value = "#5b6b8c";
     el.previewImg.removeAttribute("src");
+    el.frameImg.removeAttribute("src");
+    el.frameImg.dataset.src = "";
     el.ocrNote.textContent = "";
     el.ocrStatus.classList.add("hidden");
     el.photoBlock.classList.remove("hidden");
     el.dropzone.classList.remove("hidden");
     el.preview.classList.add("hidden");
+    el.frameEditor.classList.add("hidden");
     el.replacePhoto.classList.remove("hidden");
+    el.manualFrameBtn.classList.remove("hidden");
     state.pending = null;
+    state.lastFile = null;
+    state.frameBox = null;
+    state.frameDrag = null;
   }
 
   function openAdd() {
@@ -384,6 +533,7 @@
       el.preview.classList.remove("hidden");
       el.previewImg.src = `/static/uploads/books/${book.photo}`;
       el.replacePhoto.classList.add("hidden");
+      el.manualFrameBtn.classList.add("hidden");
       if (book.ocr_text) {
         const b = document.createElement("b");
         b.textContent = "Распознано: ";
@@ -394,6 +544,230 @@
     }
 
     openModal();
+  }
+
+  /* ---------------------------------------------------------- ручная рамка */
+
+  function clampBox(box) {
+    const minSize = 0.02;
+    let x1 = clamp(box.x1, 0, 1);
+    let y1 = clamp(box.y1, 0, 1);
+    let x2 = clamp(box.x2, 0, 1);
+    let y2 = clamp(box.y2, 0, 1);
+    if (x2 - x1 < minSize) x2 = Math.min(1, x1 + minSize);
+    if (y2 - y1 < minSize) y2 = Math.min(1, y1 + minSize);
+    x1 = clamp(x1, 0, 1 - minSize);
+    y1 = clamp(y1, 0, 1 - minSize);
+    x2 = clamp(x2, minSize, 1);
+    y2 = clamp(y2, minSize, 1);
+    if (x2 <= x1) x2 = Math.min(1, x1 + minSize);
+    if (y2 <= y1) y2 = Math.min(1, y1 + minSize);
+    return { x1, y1, x2, y2 };
+  }
+
+  function defaultFrameBox() {
+    return { x1: 0.18, y1: 0.12, x2: 0.82, y2: 0.88 };
+  }
+
+  function renderFrameBox() {
+    const box = state.frameBox || defaultFrameBox();
+    el.frameBox.style.left = (box.x1 * 100) + "%";
+    el.frameBox.style.top = (box.y1 * 100) + "%";
+    el.frameBox.style.width = ((box.x2 - box.x1) * 100) + "%";
+    el.frameBox.style.height = ((box.y2 - box.y1) * 100) + "%";
+  }
+
+  function showFrameEditor() {
+    if (!state.lastFile) {
+      toast("Сначала выбери фото корешка");
+      return;
+    }
+    const src = (state.pending && state.pending.preview) || el.frameImg.dataset.src || "";
+    if (!src) {
+      toast("Нет превью для обводки — загрузи фото ещё раз");
+      return;
+    }
+    el.frameImg.src = src;
+    if (!state.frameBox) state.frameBox = (state.pending && state.pending.box) || defaultFrameBox();
+    renderFrameBox();
+    el.frameEditor.classList.remove("hidden");
+    el.preview.classList.add("hidden");
+  }
+
+  function hideFrameEditor() {
+    el.frameEditor.classList.add("hidden");
+    if (state.pending && state.pending.url) {
+      el.preview.classList.remove("hidden");
+    }
+  }
+
+  function framePoint(event) {
+    const rect = el.frameStage.getBoundingClientRect();
+    const x = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+    const y = clamp((event.clientY - rect.top) / rect.height, 0, 1);
+    return { x, y };
+  }
+
+  function startFrameDrag(event) {
+    if (el.frameEditor.classList.contains("hidden")) return;
+    event.preventDefault();
+    const point = framePoint(event);
+    const handle = event.target.dataset.handle || null;
+    const box = clampBox(state.frameBox || defaultFrameBox());
+    state.frameBox = box;
+
+    let mode = "draw";
+    if (handle) {
+      mode = "resize-" + handle;
+    } else if (
+      point.x >= box.x1 && point.x <= box.x2 &&
+      point.y >= box.y1 && point.y <= box.y2
+    ) {
+      mode = "move";
+    } else {
+      // start drawing a new box
+      state.frameBox = { x1: point.x, y1: point.y, x2: point.x, y2: point.y };
+      mode = "draw";
+    }
+
+    state.frameDrag = {
+      mode,
+      startX: point.x,
+      startY: point.y,
+      startBox: { ...state.frameBox },
+      pointerId: event.pointerId,
+    };
+    el.frameStage.setPointerCapture(event.pointerId);
+    renderFrameBox();
+  }
+
+  function moveFrameDrag(event) {
+    const drag = state.frameDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const point = framePoint(event);
+    const dx = point.x - drag.startX;
+    const dy = point.y - drag.startY;
+    const b = drag.startBox;
+    let next = { ...b };
+
+    if (drag.mode === "move") {
+      const w = b.x2 - b.x1;
+      const h = b.y2 - b.y1;
+      let nx1 = b.x1 + dx;
+      let ny1 = b.y1 + dy;
+      nx1 = clamp(nx1, 0, 1 - w);
+      ny1 = clamp(ny1, 0, 1 - h);
+      next = { x1: nx1, y1: ny1, x2: nx1 + w, y2: ny1 + h };
+    } else if (drag.mode === "draw") {
+      next = {
+        x1: Math.min(drag.startX, point.x),
+        y1: Math.min(drag.startY, point.y),
+        x2: Math.max(drag.startX, point.x),
+        y2: Math.max(drag.startY, point.y),
+      };
+    } else if (drag.mode === "resize-nw") {
+      next = { x1: b.x1 + dx, y1: b.y1 + dy, x2: b.x2, y2: b.y2 };
+    } else if (drag.mode === "resize-ne") {
+      next = { x1: b.x1, y1: b.y1 + dy, x2: b.x2 + dx, y2: b.y2 };
+    } else if (drag.mode === "resize-sw") {
+      next = { x1: b.x1 + dx, y1: b.y1, x2: b.x2, y2: b.y2 + dy };
+    } else if (drag.mode === "resize-se") {
+      next = { x1: b.x1, y1: b.y1, x2: b.x2 + dx, y2: b.y2 + dy };
+    }
+
+    // normalize in case of flipped resize
+    next = {
+      x1: Math.min(next.x1, next.x2),
+      y1: Math.min(next.y1, next.y2),
+      x2: Math.max(next.x1, next.x2),
+      y2: Math.max(next.y1, next.y2),
+    };
+    state.frameBox = clampBox(next);
+    renderFrameBox();
+  }
+
+  function endFrameDrag(event) {
+    if (!state.frameDrag || state.frameDrag.pointerId !== event.pointerId) return;
+    // if box is too small (a click), keep previous/default
+    const b = state.frameBox;
+    if (b && (b.x2 - b.x1 < 0.02 || b.y2 - b.y1 < 0.02)) {
+      state.frameBox = clampBox(state.frameDrag.startBox);
+      renderFrameBox();
+    }
+    state.frameDrag = null;
+  }
+
+  async function recognize(file, box = null) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast("Нужен файл изображения: JPG, PNG или WebP");
+      return;
+    }
+
+    state.lastFile = file;
+    el.ocrStatus.classList.remove("hidden");
+    el.dropzone.classList.add("hidden");
+    el.preview.classList.add("hidden");
+    el.frameEditor.classList.add("hidden");
+    el.save.disabled = true;
+    state.busy = true;
+
+    try {
+      const form = new FormData();
+      form.append("photo", file);
+      if (box) {
+        form.append("box", [box.x1, box.y1, box.x2, box.y2].map((v) => v.toFixed(5)).join(","));
+      }
+      const res = await fetch("/api/recognize", { method: "POST", body: form });
+      let data = {};
+      try { data = await res.json(); } catch (_) { /* ignore */ }
+      if (!res.ok) throw new Error(data.error || "Не удалось обработать фото");
+
+      state.pending = data;
+      state.frameBox = data.box || state.frameBox || defaultFrameBox();
+      if (data.preview) el.frameImg.dataset.src = data.preview;
+
+      el.previewImg.src = data.url;
+      el.preview.classList.remove("hidden");
+      el.dropzone.classList.add("hidden");
+      el.replacePhoto.classList.remove("hidden");
+
+      if (data.title) el.title.value = data.title;
+      if (data.author && !el.author.value) el.author.value = data.author;
+      if (data.color) el.color.value = data.color;
+
+      el.ocrNote.textContent = "";
+      if (data.ocr) {
+        const b = document.createElement("b");
+        b.textContent = "Распознано: ";
+        el.ocrNote.append(b, document.createTextNode(`«${data.text}»`));
+        if (data.raw_text && data.raw_text !== data.text) {
+          const hint = document.createElement("span");
+          hint.className = "ocr-raw";
+          hint.textContent = ` (исходник: «${data.raw_text}»)`;
+          el.ocrNote.append(hint);
+        }
+      } else if (data.detected) {
+        el.ocrNote.textContent =
+          "Корешок найден, но текст не распознан — попробуй обвести рамку вручную или впиши название.";
+      } else {
+        el.ocrNote.textContent =
+          "Корешок не найден автоматически — обведи его вручную и нажми «Распознать выделенное».";
+      }
+
+      // If auto-detect failed, open frame editor to help user
+      if (!data.detected && data.preview) {
+        showFrameEditor();
+      }
+    } catch (err) {
+      toast(err.message || "Не удалось обработать фото");
+      el.dropzone.classList.remove("hidden");
+      el.preview.classList.add("hidden");
+    } finally {
+      el.ocrStatus.classList.add("hidden");
+      el.save.disabled = false;
+      state.busy = false;
+    }
   }
 
   /* ---------------------------------------------------------- фото + OCR */
@@ -438,6 +812,12 @@
         const b = document.createElement("b");
         b.textContent = "Распознано: ";
         el.ocrNote.append(b, document.createTextNode(`«${data.text}»`));
+        if (data.raw_text && data.raw_text !== data.text) {
+          const hint = document.createElement("span");
+          hint.className = "ocr-raw";
+          hint.textContent = ` (исходник: «${data.raw_text}»)`;
+          el.ocrNote.append(hint);
+        }
       } else if (data.detected) {
         el.ocrNote.textContent =
           "Корешок найден, но текст не распознан — впиши название вручную.";
@@ -475,7 +855,9 @@
       color: el.color.value,
       aspect: state.pending ? state.pending.aspect : (base?.aspect ?? 0.12),
       photo: state.pending ? state.pending.photo : (base?.photo ?? null),
-      ocr_text: state.pending ? state.pending.text : (base?.ocr_text ?? null),
+      ocr_text: state.pending
+        ? (state.pending.raw_text || state.pending.text || null)
+        : (base?.ocr_text ?? null),
     };
   }
 
@@ -528,6 +910,322 @@
       el.del.disabled = false;
     }
   }
+
+  /* ---------------------------------------------------------- перетаскивание */
+
+  function canDrag() {
+    return state.sortBy === "manual"
+      && state.filterStatus === "all"
+      && state.filterGenre === "all"
+      && !state.query.trim()
+      && !state.busy;
+  }
+
+  function clearDragMarkers() {
+    el.rows.querySelectorAll(".spine.drag-over-left,.spine.drag-over-right,.spine.dragging")
+      .forEach((n) => n.classList.remove("drag-over-left", "drag-over-right", "dragging"));
+  }
+
+  function removeGhost() {
+    if (state.drag && state.drag.ghost) {
+      state.drag.ghost.remove();
+      state.drag.ghost = null;
+    }
+  }
+
+  function dragPointerPos(event) {
+    return { x: event.clientX, y: event.clientY };
+  }
+
+  function onWindowDragMove(event) { updateDrag(event); }
+  function onWindowDragUp(event) { finishDrag(event); }
+  function onWindowDragCancel(event) {
+    const drag = state.drag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    cancelDrag();
+  }
+
+  function startDrag(event, spine, bookId) {
+    if (!canDrag()) return;
+    const rect = spine.getBoundingClientRect();
+    const ghost = spine.cloneNode(true);
+    ghost.className = "spine-ghost";
+    ghost.style.width = rect.width + "px";
+    ghost.style.height = rect.height + "px";
+    ghost.style.left = rect.left + "px";
+    ghost.style.top = rect.top + "px";
+    ghost.style.background = spine.style.background;
+    ghost.style.color = spine.style.color;
+    // copy label text only (no status strip duplication issues)
+    ghost.textContent = "";
+    const label = document.createElement("span");
+    label.textContent = (books.find((b) => b.id === bookId) || {}).title || "";
+    ghost.appendChild(label);
+    document.body.appendChild(ghost);
+
+    spine.classList.add("dragging");
+    document.querySelector(".shelf-frame")?.classList.add("drag-active");
+
+    state.drag = {
+      bookId,
+      source: spine,
+      ghost,
+      offsetX: event.clientX - rect.left,
+      offsetY: event.clientY - rect.top,
+      pointerId: event.pointerId,
+      started: true,
+    };
+    state.suppressClickUntil = Date.now() + 800;
+    window.addEventListener("pointermove", onWindowDragMove);
+    window.addEventListener("pointerup", onWindowDragUp);
+    window.addEventListener("pointercancel", onWindowDragCancel);
+  }
+
+  function updateDrag(event) {
+    const drag = state.drag;
+    if (!drag || !drag.started || drag.pointerId !== event.pointerId) return;
+    if (drag.ghost) {
+      drag.ghost.style.left = (event.clientX - drag.offsetX) + "px";
+      drag.ghost.style.top = (event.clientY - drag.offsetY) + "px";
+    }
+
+    clearDragMarkers();
+    if (drag.source) drag.source.classList.add("dragging");
+
+    const nodes = [...el.rows.querySelectorAll(".spine")].filter((n) => n !== drag.source);
+    if (!nodes.length) {
+      drag.insertBeforeId = null;
+      return;
+    }
+
+    // Find insertion point: closest spine by position.
+    let target = null;
+    let before = true;
+    let best = Infinity;
+    for (const node of nodes) {
+      const r = node.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const d = Math.hypot(event.clientX - cx, event.clientY - cy);
+      if (d < best) {
+        best = d;
+        target = node;
+        before = event.clientX < cx;
+      }
+    }
+    if (target) {
+      target.classList.add(before ? "drag-over-left" : "drag-over-right");
+      drag.insertBeforeId = before ? Number(target.dataset.id) : null;
+      drag.insertAfterId = before ? null : Number(target.dataset.id);
+    } else {
+      drag.insertBeforeId = null;
+      drag.insertAfterId = null;
+    }
+  }
+
+  async function finishDrag(event) {
+    const drag = state.drag;
+    if (!drag) return;
+    if (drag.pointerId !== event.pointerId) return;
+
+    // If not started (long-press not fired / no move) just cleanup
+    if (!drag.started) {
+      if (drag.timer) clearTimeout(drag.timer);
+      state.drag = null;
+      return;
+    }
+
+    const { bookId, insertBeforeId, insertAfterId } = drag;
+    window.removeEventListener("pointermove", onWindowDragMove);
+    window.removeEventListener("pointerup", onWindowDragUp);
+    window.removeEventListener("pointercancel", onWindowDragCancel);
+    removeGhost();
+    clearDragMarkers();
+    document.querySelector(".shelf-frame")?.classList.remove("drag-active");
+    state.drag = null;
+    state.suppressClickUntil = Date.now() + 400;
+
+    const ids = books.map((b) => b.id);
+    const from = ids.indexOf(bookId);
+    if (from === -1) return;
+
+    let to = ids.length; // default append
+    if (insertBeforeId != null) {
+      to = ids.indexOf(insertBeforeId);
+    } else if (insertAfterId != null) {
+      to = ids.indexOf(insertAfterId) + 1;
+    } else {
+      // dropped nowhere specific - no reorder
+      renderShelf();
+      return;
+    }
+    if (to === -1) { renderShelf(); return; }
+
+    // adjust for removal
+    const newIds = ids.slice();
+    newIds.splice(from, 1);
+    let insertAt = to;
+    if (from < to) insertAt = to - 1;
+    if (insertAt < 0) insertAt = 0;
+    if (insertAt > newIds.length) insertAt = newIds.length;
+    newIds.splice(insertAt, 0, bookId);
+
+    if (newIds.join(",") === ids.join(",")) {
+      renderShelf();
+      return;
+    }
+
+    // Optimistic update
+    const reordered = newIds.map((id) => books.find((b) => b.id === id)).filter(Boolean);
+    books.splice(0, books.length, ...reordered);
+    renderShelf();
+
+    try {
+      const data = await api("/api/books/reorder", "POST", { ids: newIds });
+      if (Array.isArray(data.books)) {
+        books.splice(0, books.length, ...data.books);
+        renderShelf();
+      }
+    } catch (err) {
+      toast(err.message || "Не удалось сохранить порядок");
+      renderShelf();
+    }
+  }
+
+  function cancelDrag() {
+    const drag = state.drag;
+    if (!drag) return;
+    if (drag.timer) clearTimeout(drag.timer);
+    window.removeEventListener("pointermove", onWindowDragMove);
+    window.removeEventListener("pointerup", onWindowDragUp);
+    window.removeEventListener("pointercancel", onWindowDragCancel);
+    removeGhost();
+    clearDragMarkers();
+    document.querySelector(".shelf-frame")?.classList.remove("drag-active");
+    state.drag = null;
+  }
+
+  function bindSpineDrag(spine, book) {
+    spine.addEventListener("pointerdown", (event) => {
+      if (!canDrag()) return;
+      if (event.button !== 0) return;
+      if (event.target.closest(".frame-handle")) return;
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const pointerId = event.pointerId;
+
+      const begin = () => {
+        if (!state.drag || state.drag.pointerId !== pointerId || state.drag.started) return;
+        if (state.drag.timer) { clearTimeout(state.drag.timer); state.drag.timer = null; }
+        startDrag(event, spine, book.id);
+        try { spine.setPointerCapture(pointerId); } catch (_) {}
+      };
+
+      if (event.pointerType === "touch") {
+        // long press to start drag on touch
+        state.drag = { bookId: book.id, pointerId, started: false, startX, startY, timer: null, source: spine };
+        state.drag.timer = setTimeout(begin, 320);
+      } else {
+        // mouse: start on small movement
+        state.drag = { bookId: book.id, pointerId, started: false, startX, startY, timer: null, source: spine };
+      }
+    });
+
+    spine.addEventListener("pointermove", (event) => {
+      const drag = state.drag;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+
+      if (!drag.started) {
+        const dx = event.clientX - drag.startX;
+        const dy = event.clientY - drag.startY;
+        const dist = Math.hypot(dx, dy);
+
+        if (event.pointerType === "touch") {
+          // If moved too much before long press, cancel (allow scroll/tap)
+          if (dist > 10) {
+            if (drag.timer) clearTimeout(drag.timer);
+            state.drag = null;
+          }
+          return;
+        }
+
+        // mouse: start drag after threshold
+        if (dist > 6) {
+          if (drag.timer) clearTimeout(drag.timer);
+          startDrag(event, spine, book.id);
+          try { spine.setPointerCapture(event.pointerId); } catch (_) {}
+          updateDrag(event);
+        }
+        return;
+      }
+
+      updateDrag(event);
+    });
+
+    spine.addEventListener("pointerup", (event) => {
+      const drag = state.drag;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      if (!drag.started) {
+        if (drag.timer) clearTimeout(drag.timer);
+        state.drag = null;
+        return; // normal click will happen
+      }
+      finishDrag(event);
+    });
+
+    spine.addEventListener("pointercancel", (event) => {
+      const drag = state.drag;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      cancelDrag();
+    });
+  }
+
+  // Suppress click after drag
+  el.rows.addEventListener("click", (event) => {
+    if (Date.now() < state.suppressClickUntil) {
+      const spine = event.target.closest(".spine");
+      if (spine) {
+        event.stopPropagation();
+        event.preventDefault();
+      }
+    }
+  }, true);
+
+  // Keyboard reorder (Alt+Arrow) when a spine is focused
+  el.rows.addEventListener("keydown", async (event) => {
+    if (!event.altKey) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const spine = event.target.closest(".spine");
+    if (!spine) return;
+    event.preventDefault();
+    if (!canDrag()) {
+      toast("Перетаскивание доступно только в ручном режиме без фильтров");
+      return;
+    }
+    const id = Number(spine.dataset.id);
+    const ids = books.map((b) => b.id);
+    const idx = ids.indexOf(id);
+    if (idx === -1) return;
+    const swapWith = event.key === "ArrowLeft" ? idx - 1 : idx + 1;
+    if (swapWith < 0 || swapWith >= ids.length) return;
+    const newIds = ids.slice();
+    [newIds[idx], newIds[swapWith]] = [newIds[swapWith], newIds[idx]];
+    const reordered = newIds.map((bid) => books.find((b) => b.id === bid)).filter(Boolean);
+    books.splice(0, books.length, ...reordered);
+    renderShelf();
+    // focus moved element
+    const newSpine = el.rows.querySelector(`.spine[data-id="${id}"]`);
+    if (newSpine) newSpine.focus();
+    try {
+      const data = await api("/api/books/reorder", "POST", { ids: newIds });
+      if (Array.isArray(data.books)) {
+        books.splice(0, books.length, ...data.books);
+      }
+    } catch (err) {
+      toast(err.message || "Не удалось сохранить порядок");
+    }
+  });
 
   /* ---------------------------------------------------------- события */
 
@@ -595,6 +1293,85 @@
     const file = event.dataTransfer?.files?.[0];
     if (file) recognize(file);
   });
+
+  el.manualFrameBtn.addEventListener("click", () => {
+    if (!state.lastFile && !(state.pending && state.pending.preview)) {
+      toast("Сначала загрузи фото корешка");
+      return;
+    }
+    // If we don't have lastFile but have a pending preview (editing existing), we can't re-recognize.
+    // But manual frame is meant for the add/recognize flow.
+    if (!state.lastFile) {
+      toast("Чтобы обвести вручную, загрузи фото заново");
+      return;
+    }
+    showFrameEditor();
+  });
+
+  el.cancelFrameBtn.addEventListener("click", () => {
+    hideFrameEditor();
+  });
+
+  el.applyFrameBtn.addEventListener("click", () => {
+    if (!state.lastFile) {
+      toast("Нет исходного фото");
+      return;
+    }
+    const box = clampBox(state.frameBox || defaultFrameBox());
+    // minimum size in normalized units (~24px on a ~900px preview is ~0.027)
+    if ((box.x2 - box.x1) < 0.02 || (box.y2 - box.y1) < 0.02) {
+      toast("Рамка слишком маленькая — выдели корешок крупнее");
+      return;
+    }
+    recognize(state.lastFile, box);
+  });
+
+  el.frameStage.addEventListener("pointerdown", startFrameDrag);
+  el.frameStage.addEventListener("pointermove", moveFrameDrag);
+  el.frameStage.addEventListener("pointerup", endFrameDrag);
+  el.frameStage.addEventListener("pointercancel", endFrameDrag);
+
+  el.sortBy.addEventListener("change", () => {
+    state.sortBy = el.sortBy.value;
+    // When leaving manual mode, drag will be disabled (handled by render/drag logic)
+    savePrefs();
+    syncControls();
+    renderShelf();
+  });
+
+  el.sortDirBtn.addEventListener("click", () => {
+    state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+    savePrefs();
+    syncControls();
+    renderShelf();
+  });
+
+  el.filterStatus.addEventListener("change", () => {
+    state.filterStatus = el.filterStatus.value;
+    savePrefs();
+    syncControls();
+    renderShelf();
+  });
+
+  el.filterGenre.addEventListener("change", () => {
+    state.filterGenre = el.filterGenre.value;
+    savePrefs();
+    syncControls();
+    renderShelf();
+  });
+
+  function resetFilters() {
+    state.filterStatus = "all";
+    state.filterGenre = "all";
+    state.query = "";
+    el.search.value = "";
+    savePrefs();
+    syncControls();
+    renderShelf();
+  }
+
+  el.resetFiltersBtn.addEventListener("click", resetFilters);
+  el.filterEmptyResetBtn.addEventListener("click", resetFilters);
 
   el.search.addEventListener("input", () => applySearch(el.search.value));
 

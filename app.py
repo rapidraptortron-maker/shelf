@@ -118,6 +118,54 @@ def _median_color(bgr: np.ndarray) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
+def _preview_data_url(img: np.ndarray, max_side: int = 900, quality: int = 72) -> str:
+    """JPEG-превью фото (data URL) для ручной обводки рамки."""
+    h, w = img.shape[:2]
+    scale = min(1.0, max_side / float(max(h, w)))
+    preview = img
+    if scale < 1.0:
+        preview = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        return ""
+    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
+
+
+def _parse_box(raw: str | None, width: int, height: int) -> tuple[int, int, int, int] | None:
+    """Парсит нормализованную рамку x1,y1,x2,y2 (0..1) в пиксели изображения."""
+    if not raw:
+        return None
+    parts = [p.strip() for p in raw.split(",")]
+    if len(parts) != 4:
+        return None
+    try:
+        x1n, y1n, x2n, y2n = (float(p) for p in parts)
+    except ValueError:
+        return None
+    x1n, x2n = sorted((_clamp(x1n, 0.0, 1.0), _clamp(x2n, 0.0, 1.0)))
+    y1n, y2n = sorted((_clamp(y1n, 0.0, 1.0), _clamp(y2n, 0.0, 1.0)))
+    x1, x2 = int(round(x1n * width)), int(round(x2n * width))
+    y1, y2 = int(round(y1n * height)), int(round(y2n * height))
+    # минимум 24px по каждой стороне
+    if x2 - x1 < 24 or y2 - y1 < 24:
+        return None
+    x1, y1 = max(0, x1), max(0, y1)
+    x2, y2 = min(width, x2), min(height, y2)
+    if x2 - x1 < 24 or y2 - y1 < 24:
+        return None
+    return x1, y1, x2, y2
+
+
+def _box_norm(box: tuple[int, int, int, int], width: int, height: int) -> dict:
+    x1, y1, x2, y2 = box
+    return {
+        "x1": round(x1 / width, 5),
+        "y1": round(y1 / height, 5),
+        "x2": round(x2 / width, 5),
+        "y2": round(y2 / height, 5),
+    }
+
+
 def _save_crop(img: np.ndarray, max_side: int = 1400) -> str:
     """Сохраняет вырезку корешка в JPEG и возвращает имя файла."""
     h, w = img.shape[:2]
@@ -264,11 +312,21 @@ def api_recognize():
     if scale < 1.0:
         img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
 
-    crop, box = crop_spine(img)
-    detected = (box[2] - box[0]) < img.shape[1] or (box[3] - box[1]) < img.shape[0]
+    manual = _parse_box(request.form.get("box"), img.shape[1], img.shape[0])
+    if manual is not None:
+        x1, y1, x2, y2 = manual
+        crop = img[y1:y2, x1:x2].copy()
+        box = manual
+        detected = True
+        mode = "manual"
+    else:
+        crop, box = crop_spine(img)
+        detected = (box[2] - box[0]) < img.shape[1] or (box[3] - box[1]) < img.shape[0]
+        mode = "auto"
 
     result = ocr.read_spine(crop)
-    text = _fix_lookalikes(result["text"])
+    raw_text = _fix_lookalikes(result["text"])
+    text = ocr.correct_words(raw_text)
     title = _smart_title(text)
 
     if result["rotation"] in (90, 270):
@@ -281,12 +339,16 @@ def api_recognize():
     return jsonify(
         photo=filename,
         url=url_for("static", filename=f"uploads/books/{filename}"),
+        preview=_preview_data_url(img),
+        box=_box_norm(box, img.shape[1], img.shape[0]),
         text=text,
+        raw_text=raw_text,
         title=title,
         author="",
         color=color,
         aspect=round(_clamp(aspect, 0.04, 0.6), 4),
         detected=detected,
+        mode=mode,
         ocr=bool(title),
     )
 
@@ -346,6 +408,27 @@ def api_delete_book(book_id: int):
         except OSError:
             pass
     return jsonify(ok=True)
+
+
+@app.post("/api/books/reorder")
+def api_reorder_books():
+    raw = request.get_json(silent=True) or {}
+    ids = raw.get("ids")
+    if not isinstance(ids, list) or not ids:
+        return jsonify(error="Нужен список id книг"), 400
+    try:
+        ids = [int(x) for x in ids]
+    except (TypeError, ValueError):
+        return jsonify(error="Некорректный список id"), 400
+
+    conn = db.connect()
+    try:
+        books = db.reorder_books(conn, ids)
+    except ValueError as err:
+        return jsonify(error=str(err)), 400
+    finally:
+        conn.close()
+    return jsonify(books=books)
 
 
 # ------------------------------------------------------------------- export
