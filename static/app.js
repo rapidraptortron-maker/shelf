@@ -35,12 +35,18 @@
     ocrStatus: $("ocrStatus"),
     replacePhoto: $("replacePhotoBtn"),
     manualFrameBtn: $("manualFrameBtn"),
+    multiDetectBtn: $("multiDetectBtn"),
     frameEditor: $("frameEditor"),
     frameStage: $("frameStage"),
     frameImg: $("frameImg"),
     frameBox: $("frameBox"),
     cancelFrameBtn: $("cancelFrameBtn"),
     applyFrameBtn: $("applyFrameBtn"),
+    batchPanel: $("batchPanel"),
+    batchList: $("batchList"),
+    batchProgress: $("batchProgress"),
+    batchAddBtn: $("batchAddBtn"),
+    batchClearBtn: $("batchClearBtn"),
     photoInput: $("photoInput"),
     form: $("bookForm"),
     title: $("fTitle"),
@@ -82,6 +88,7 @@
     filterGenre: typeof savedPrefs.filterGenre === "string" ? savedPrefs.filterGenre : "all",
     drag: null,
     suppressClickUntil: 0,
+    batch: [],
   };
 
   /* ---------------------------------------------------------- утилиты */
@@ -483,10 +490,12 @@
     el.frameEditor.classList.add("hidden");
     el.replacePhoto.classList.remove("hidden");
     el.manualFrameBtn.classList.remove("hidden");
+    el.multiDetectBtn.classList.remove("hidden");
     state.pending = null;
     state.lastFile = null;
     state.frameBox = null;
     state.frameDrag = null;
+    clearBatch();
   }
 
   function openAdd() {
@@ -534,6 +543,7 @@
       el.previewImg.src = `/static/uploads/books/${book.photo}`;
       el.replacePhoto.classList.add("hidden");
       el.manualFrameBtn.classList.add("hidden");
+      el.multiDetectBtn.classList.add("hidden");
       if (book.ocr_text) {
         const b = document.createElement("b");
         b.textContent = "Распознано: ";
@@ -697,6 +707,196 @@
     state.frameDrag = null;
   }
 
+  function renderBatch() {
+    el.batchList.textContent = "";
+    if (!state.batch.length) {
+      el.batchPanel.classList.add("hidden");
+      el.batchProgress.textContent = "";
+      return;
+    }
+    el.batchPanel.classList.remove("hidden");
+    const selected = state.batch.filter((x) => x.selected).length;
+    el.batchProgress.textContent = `${selected} из ${state.batch.length} выбрано`;
+
+    for (const item of state.batch) {
+      const row = document.createElement("div");
+      row.className = "batch-item";
+
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = item.selected;
+      cb.addEventListener("change", () => {
+        item.selected = cb.checked;
+        renderBatch();
+      });
+
+      const img = document.createElement("img");
+      img.className = "batch-thumb";
+      img.src = item.url || "";
+      img.alt = "Корешок";
+
+      const fields = document.createElement("div");
+      fields.className = "batch-fields";
+      const title = document.createElement("input");
+      title.className = "batch-title-input";
+      title.value = item.title || "";
+      title.placeholder = "Название книги";
+      title.addEventListener("input", () => { item.title = title.value; });
+      const meta = document.createElement("div");
+      meta.className = "batch-meta";
+      const bits = [];
+      if (item.detected === false) bits.push("корешок не найден");
+      else if (!item.ocr) bits.push("текст не распознан");
+      if (item.color) bits.push(item.color);
+      meta.textContent = bits.join(" · ") || "готово к добавлению";
+      fields.append(title, meta);
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "batch-remove";
+      remove.title = "Убрать";
+      remove.textContent = "×";
+      remove.addEventListener("click", () => {
+        state.batch = state.batch.filter((x) => x !== item);
+        renderBatch();
+      });
+
+      row.append(cb, img, fields, remove);
+      el.batchList.appendChild(row);
+    }
+  }
+
+  function clearBatch() {
+    state.batch = [];
+    renderBatch();
+  }
+
+  async function addBatchSelected() {
+    const items = state.batch.filter((x) => x.selected && (x.title || "").trim());
+    if (!items.length) {
+      toast("Выбери хотя бы одну книгу с названием");
+      return;
+    }
+    el.batchAddBtn.disabled = true;
+    let added = 0;
+    try {
+      for (const item of items) {
+        const payload = {
+          title: (item.title || "").trim(),
+          author: (item.author || "").trim(),
+          genre: "",
+          year: null,
+          status: "unread",
+          rating: 0,
+          note: "",
+          color: item.color || "#5b6b8c",
+          aspect: item.aspect || 0.12,
+          photo: item.photo || null,
+          ocr_text: item.raw_text || item.text || null,
+        };
+        const data = await api("/api/books", "POST", payload);
+        books.push(data.book);
+        item._added = true;
+        added += 1;
+      }
+      state.batch = state.batch.filter((x) => !x._added);
+      renderAll();
+      renderBatch();
+      if (!state.batch.length) {
+        toast(`Добавлено книг: ${added}`);
+        closeModal();
+      } else {
+        toast(`Добавлено книг: ${added}. Остальные можно поправить или убрать.`);
+      }
+    } catch (err) {
+      renderAll();
+      renderBatch();
+      toast(err.message || "Не удалось добавить некоторые книги");
+    } finally {
+      el.batchAddBtn.disabled = false;
+    }
+  }
+
+  async function recognizeMany(files) {
+    const list = [...files].filter((f) => f && f.type.startsWith("image/"));
+    if (!list.length) {
+      toast("Нужны файлы изображений: JPG, PNG или WebP");
+      return;
+    }
+
+    // Single file: keep the old detailed flow
+    if (list.length === 1) {
+      await recognize(list[0], null);
+      return;
+    }
+
+    clearBatch();
+    state.lastFile = null;
+    state.pending = null;
+    el.dropzone.classList.add("hidden");
+    el.preview.classList.add("hidden");
+    el.frameEditor.classList.add("hidden");
+    el.ocrStatus.classList.remove("hidden");
+    el.save.disabled = true;
+    state.busy = true;
+
+    let done = 0;
+    try {
+      for (const file of list) {
+        el.ocrStatus.innerHTML = `<span class="spinner"></span> Распознаю ${done + 1} из ${list.length}…`;
+        const form = new FormData();
+        form.append("photo", file);
+        try {
+          const res = await fetch("/api/recognize", { method: "POST", body: form });
+          let data = {};
+          try { data = await res.json(); } catch (_) {}
+          if (!res.ok) throw new Error(data.error || "Ошибка распознавания");
+          state.batch.push({
+            selected: true,
+            title: data.title || "",
+            author: data.author || "",
+            color: data.color || "#5b6b8c",
+            aspect: data.aspect || 0.12,
+            photo: data.photo || null,
+            url: data.url || "",
+            text: data.text || "",
+            raw_text: data.raw_text || "",
+            detected: data.detected,
+            ocr: data.ocr,
+          });
+        } catch (err) {
+          state.batch.push({
+            selected: false,
+            title: "",
+            author: "",
+            color: "#5b6b8c",
+            aspect: 0.12,
+            photo: null,
+            url: "",
+            text: "",
+            raw_text: "",
+            detected: false,
+            ocr: false,
+            error: err.message,
+          });
+        }
+        done += 1;
+        renderBatch();
+      }
+      if (!state.batch.length) {
+        el.dropzone.classList.remove("hidden");
+      }
+      el.ocrNote.textContent = "Пакетная загрузка: проверь названия и нажми «Добавить выбранные».";
+      el.preview.classList.add("hidden");
+      el.dropzone.classList.remove("hidden");
+    } finally {
+      el.ocrStatus.classList.add("hidden");
+      el.ocrStatus.innerHTML = `<span class="spinner"></span> Распознаю текст на корешке…`;
+      el.save.disabled = false;
+      state.busy = false;
+    }
+  }
+
   async function recognize(file, box = null) {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
@@ -704,6 +904,7 @@
       return;
     }
 
+    clearBatch();
     state.lastFile = file;
     el.ocrStatus.classList.remove("hidden");
     el.dropzone.classList.add("hidden");
@@ -1273,8 +1474,8 @@
   });
 
   el.photoInput.addEventListener("change", () => {
-    const file = el.photoInput.files && el.photoInput.files[0];
-    if (file) recognize(file);
+    const files = el.photoInput.files;
+    if (files && files.length) recognizeMany(files);
   });
 
   for (const type of ["dragenter", "dragover"]) {
@@ -1290,8 +1491,8 @@
     });
   }
   el.dropzone.addEventListener("drop", (event) => {
-    const file = event.dataTransfer?.files?.[0];
-    if (file) recognize(file);
+    const files = event.dataTransfer?.files;
+    if (files && files.length) recognizeMany(files);
   });
 
   el.manualFrameBtn.addEventListener("click", () => {
@@ -1325,6 +1526,65 @@
     }
     recognize(state.lastFile, box);
   });
+
+  el.batchAddBtn.addEventListener("click", addBatchSelected);
+  el.batchClearBtn.addEventListener("click", () => {
+    clearBatch();
+    el.ocrNote.textContent = "";
+    toast("Список очищен");
+  });
+
+  async function recognizeMultiFromCurrent() {
+    if (!state.lastFile) {
+      toast("Сначала загрузи фото");
+      return;
+    }
+    clearBatch();
+    el.frameEditor.classList.add("hidden");
+    el.ocrStatus.classList.remove("hidden");
+    el.ocrStatus.innerHTML = `<span class="spinner"></span> Ищу все корешки на фото…`;
+    el.save.disabled = true;
+    state.busy = true;
+    try {
+      const form = new FormData();
+      form.append("photo", state.lastFile);
+      const res = await fetch("/api/recognize_batch", { method: "POST", body: form });
+      let data = {};
+      try { data = await res.json(); } catch (_) {}
+      if (!res.ok) throw new Error(data.error || "Не удалось обработать фото");
+
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (!items.length) {
+        toast("На фото не нашёл отдельных корешков");
+        return;
+      }
+      state.batch = items.map((item) => ({
+        selected: true,
+        title: item.title || "",
+        author: item.author || "",
+        color: item.color || "#5b6b8c",
+        aspect: item.aspect || 0.12,
+        photo: item.photo || null,
+        url: item.url || "",
+        text: item.text || "",
+        raw_text: item.raw_text || "",
+        detected: item.detected,
+        ocr: item.ocr,
+      }));
+      renderBatch();
+      el.ocrNote.textContent = `Найдено книг на фото: ${items.length}. Проверь названия и добавь выбранные.`;
+      if (data.preview) el.frameImg.dataset.src = data.preview;
+    } catch (err) {
+      toast(err.message || "Не удалось найти книги на фото");
+    } finally {
+      el.ocrStatus.classList.add("hidden");
+      el.ocrStatus.innerHTML = `<span class="spinner"></span> Распознаю текст на корешке…`;
+      el.save.disabled = false;
+      state.busy = false;
+    }
+  }
+
+  el.multiDetectBtn.addEventListener("click", recognizeMultiFromCurrent);
 
   el.frameStage.addEventListener("pointerdown", startFrameDrag);
   el.frameStage.addEventListener("pointermove", moveFrameDrag);

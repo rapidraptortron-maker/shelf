@@ -47,78 +47,117 @@ def _components(mask: np.ndarray):
     return count, labels, stats
 
 
-def _pick_region(img: np.ndarray):
-    """Лучшая «книжная» область: порог насыщенности, метка, score."""
+def _candidate_boxes(img: np.ndarray):
+    """Список кандидатов-корешков: (score, box, component_mask)."""
     h, w = img.shape[:2]
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     sat, val = hsv[:, :, 1], hsv[:, :, 2]
-    min_area = 0.005 * w * h
+    min_area = 0.004 * w * h
+    max_area = 0.85 * w * h
 
-    best = None
-    best_score = 0.0
-
+    found = []
     for threshold in SAT_THRESHOLDS:
         mask = ((sat > threshold) & (val > 35)).astype(np.uint8)
         count, labels, stats = _components(mask)
         for i in range(1, count):
             x, y, bw, bh, area = stats[i]
-            if area < min_area:
+            if area < min_area or area > max_area:
                 continue
             long_side, short_side = max(bw, bh), max(1, min(bw, bh))
             aspect = long_side / short_side
-            if aspect < 2.2:
+            if aspect < 1.8:
                 continue
             fill = area / float(bw * bh)
-            if fill < 0.33:
+            if fill < 0.30:
                 continue
-            score = area * (aspect ** 0.5) * (fill ** 2)
-            if score > best_score:
-                best_score = score
-                best = (threshold, i, labels)
+            score = area * (aspect ** 0.4) * (fill ** 1.5)
+            found.append((score, (x, y, x + bw, y + bh), (labels == i)))
 
-    return best, hsv
+    # de-duplicate overlapping boxes (keep higher score)
+    found.sort(key=lambda t: t[0], reverse=True)
+    picked = []
+    for score, box, comp in found:
+        x1, y1, x2, y2 = box
+        area = max(1, (x2 - x1) * (y2 - y1))
+        overlap = False
+        for _, pbox, _ in picked:
+            px1, py1, px2, py2 = pbox
+            ix1, iy1 = max(x1, px1), max(y1, py1)
+            ix2, iy2 = min(x2, px2), min(y2, py2)
+            inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+            parea = max(1, (px2 - px1) * (py2 - py1))
+            if inter / float(min(area, parea)) > 0.45:
+                overlap = True
+                break
+        if not overlap:
+            picked.append((score, box, comp))
+    return picked, hsv
 
 
-def find_spine(img: np.ndarray) -> tuple[int, int, int, int] | None:
-    """Прямоугольник корешка (x1, y1, x2, y2) на исходном фото."""
-    if img is None or img.size == 0:
-        return None
+def _pick_region(img: np.ndarray):
+    """Лучшая «книжная» область: порог насыщенности, метка, score."""
+    picked, hsv = _candidate_boxes(img)
+    if not picked:
+        return None, hsv
+    score, box, comp = picked[0]
+    # reconstruct a fake "best" compatible with old code path
+    # but easier to just return the component mask info
+    return (score, box, comp), hsv
 
-    h, w = img.shape[:2]
-    scale = min(1.0, MAX_SIDE / float(max(h, w)))
-    work = img
-    if scale < 1.0:
-        work = cv2.resize(
-            img, (int(w * scale), int(h * scale)),
-            interpolation=cv2.INTER_AREA,
-        )
-    hh, ww = work.shape[:2]
 
-    best, hsv = _pick_region(work)
-    if best is None:
-        return None
-
-    threshold, label, labels = best
-    component = labels == label
-
+def _refine_box(component: np.ndarray, hsv: np.ndarray) -> tuple[int, int, int, int] | None:
     peak = _dominant_hue(hsv[:, :, 0], component)
     refined = component
     if peak is not None:
         filtered = _hue_filter(hsv[:, :, 0], component, peak)
         if filtered.sum() > component.sum() * 0.25:
             refined = filtered
-
     ys, xs = np.where(refined)
     if xs.size < 50:
         return None
-
     x1, y1 = int(xs.min()), int(ys.min())
     x2, y2 = int(xs.max()) + 1, int(ys.max()) + 1
+    return x1, y1, x2, y2
+
+
+def find_spine(img: np.ndarray) -> tuple[int, int, int, int] | None:
+    """Прямоугольник корешка (x1, y1, x2, y2) на исходном фото."""
+    boxes = find_spines(img)
+    return boxes[0] if boxes else None
+
+
+def find_spines(img: np.ndarray, max_count: int = 12) -> list[tuple[int, int, int, int]]:
+    """Несколько корешков на одном фото (x1,y1,x2,y2 в пикселях исходника)."""
+    if img is None or img.size == 0:
+        return []
+
+    h, w = img.shape[:2]
+    scale = min(1.0, MAX_SIDE / float(max(h, w)))
+    work = img
+    if scale < 1.0:
+        work = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+
+    picked, hsv = _candidate_boxes(work)
+    if not picked:
+        return []
+
     inv = 1.0 / scale
-    return (
-        int(round(x1 * inv)), int(round(y1 * inv)),
-        int(round(x2 * inv)), int(round(y2 * inv)),
-    )
+    boxes = []
+    for _score, _box, comp in picked:
+        refined = _refine_box(comp, hsv)
+        if refined is None:
+            continue
+        x1, y1, x2, y2 = refined
+        boxes.append((
+            int(round(x1 * inv)), int(round(y1 * inv)),
+            int(round(x2 * inv)), int(round(y2 * inv)),
+        ))
+        if len(boxes) >= max_count:
+            break
+
+    # sort by reading order (top-to-bottom then left-to-right)
+    boxes.sort(key=lambda b: (b[1] // max(1, h // 10), b[0]))
+    return boxes
 
 
 def crop_spine(img: np.ndarray, pad: float = 0.0) -> tuple[np.ndarray, tuple[int, int, int, int]]:

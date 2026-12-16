@@ -113,11 +113,11 @@
     <div class="photo-block" id="photoBlock">
       <div class="dropzone" id="dropzone" role="button" tabindex="0"
            aria-label="Загрузить фото корешка">
-        <input type="file" id="photoInput" accept="image/jpeg,image/png,image/webp">
+        <input type="file" id="photoInput" accept="image/jpeg,image/png,image/webp" multiple>
         <div class="drop-inner" id="dropInner">
           <div class="drop-icon">📷</div>
-          <div class="drop-title">Фото корешка</div>
-          <div class="drop-sub">Нажми или перетащи файл — распознаю название и цвет</div>
+          <div class="drop-title">Фото корешков</div>
+          <div class="drop-sub">Нажми или перетащи одно или несколько фото — распознаю каждое</div>
         </div>
       </div>
       <div class="drop-preview hidden" id="dropPreview">
@@ -126,6 +126,7 @@
           <div class="ocr-note" id="ocrNote"></div>
           <div class="preview-actions">
             <button type="button" class="btn small ghost" id="manualFrameBtn">Обвести вручную</button>
+            <button type="button" class="btn small ghost" id="multiDetectBtn">Найти все книги на фото</button>
             <button type="button" class="btn small ghost" id="replacePhotoBtn">Другое фото</button>
           </div>
         </div>
@@ -145,6 +146,21 @@
         <div class="frame-actions">
           <button type="button" class="btn small ghost" id="cancelFrameBtn">Отмена</button>
           <button type="button" class="btn small primary" id="applyFrameBtn">Распознать выделенное</button>
+        </div>
+      </div>
+
+      <div class="batch-panel hidden" id="batchPanel">
+        <div class="batch-head">
+          <div>
+            <div class="batch-title">Распознано несколько книг</div>
+            <div class="tiny muted">Проверь названия, сними лишнее и добавь всё разом.</div>
+          </div>
+          <div class="batch-progress" id="batchProgress"></div>
+        </div>
+        <div class="batch-list" id="batchList"></div>
+        <div class="batch-actions">
+          <button type="button" class="btn small ghost" id="batchClearBtn">Очистить</button>
+          <button type="button" class="btn small primary" id="batchAddBtn">Добавить выбранные</button>
         </div>
       </div>
 

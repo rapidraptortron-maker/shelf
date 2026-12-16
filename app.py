@@ -25,7 +25,7 @@ from flask import (
 
 import db
 import ocr
-from book_detect import crop_spine
+from book_detect import crop_spine, find_spines
 
 BASE_DIR = Path(__file__).resolve().parent
 PHOTO_DIR = BASE_DIR / "static" / "uploads" / "books"
@@ -350,6 +350,83 @@ def api_recognize():
         detected=detected,
         mode=mode,
         ocr=bool(title),
+    )
+
+
+@app.post("/api/recognize_batch")
+def api_recognize_batch():
+    """Находит несколько корешков на одном фото и распознаёт каждый."""
+    upload = request.files.get("photo")
+    if upload is None or not upload.filename:
+        return jsonify(error="Фото не выбрано"), 400
+
+    ext = Path(upload.filename).suffix.lower()
+    if ext not in ALLOWED_EXT:
+        return jsonify(error="Поддерживаются JPG, PNG и WebP"), 400
+
+    raw = upload.read()
+    if not raw:
+        return jsonify(error="Файл пустой"), 400
+
+    img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return jsonify(error="Не удалось прочитать изображение"), 400
+
+    h, w = img.shape[:2]
+    scale = min(1.0, 1600.0 / max(h, w))
+    if scale < 1.0:
+        img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+
+    boxes = find_spines(img, max_count=12)
+    fallback_single = False
+    if not boxes:
+        # fallback to single detection
+        crop, box = crop_spine(img)
+        boxes = [box]
+        fallback_single = True
+
+    items = []
+    for box in boxes:
+        x1, y1, x2, y2 = box
+        # guard
+        x1, y1 = max(0, x1), max(0, y1)
+        x2, y2 = min(img.shape[1], x2), min(img.shape[0], y2)
+        if x2 - x1 < 24 or y2 - y1 < 24:
+            continue
+        crop = img[y1:y2, x1:x2].copy()
+
+        result = ocr.read_spine(crop)
+        raw_text = _fix_lookalikes(result["text"])
+        text = ocr.correct_words(raw_text)
+        title = _smart_title(text)
+
+        crop_rot = crop
+        if result["rotation"] in (90, 270):
+            crop_rot = cv2.rotate(crop, cv2.ROTATE_90_CLOCKWISE)
+
+        color = _median_color(crop_rot)
+        aspect = min(crop_rot.shape[:2]) / float(max(crop_rot.shape[:2]))
+        filename = _save_crop(crop_rot)
+
+        detected = not (fallback_single and (box[2] - box[0]) >= img.shape[1] - 2 and (box[3] - box[1]) >= img.shape[0] - 2)
+        items.append({
+            "photo": filename,
+            "url": url_for("static", filename=f"uploads/books/{filename}"),
+            "box": _box_norm((x1, y1, x2, y2), img.shape[1], img.shape[0]),
+            "text": text,
+            "raw_text": raw_text,
+            "title": title,
+            "author": "",
+            "color": color,
+            "aspect": round(_clamp(aspect, 0.04, 0.6), 4),
+            "detected": detected,
+            "ocr": bool(title),
+        })
+
+    return jsonify(
+        preview=_preview_data_url(img),
+        count=len(items),
+        items=items,
     )
 
 
