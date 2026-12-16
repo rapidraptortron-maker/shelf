@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Полка — цифровой двойник книжной полки</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="page-index">
+
+  <div class="glow" aria-hidden="true"></div>
+
+  <header class="hero">
+    <div class="hero-mark" aria-hidden="true">📚</div>
+    <h1>Полка<span>.</span></h1>
+    <p class="hero-sub">
+      Сфотографируй книжную полку — получишь её цифрового двойника:
+      корешки с настоящими цветами, каталог и статистику.
+    </p>
+  </header>
+
+  <main class="wrap">
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flashes">
+          {% for category, message in messages %}
+            <div class="flash {{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <section class="upload-card">
+      <form method="post" action="{{ url_for('create_shelf') }}" enctype="multipart/form-data" id="uploadForm">
+        <label class="dropzone" id="dropzone" for="fileInput">
+          <input type="file" name="photo" id="fileInput" accept="image/jpeg,image/png,image/webp" required>
+          <div class="drop-icon" aria-hidden="true">＋</div>
+          <div class="drop-title">Перетащи фото полки сюда</div>
+          <div class="drop-sub" id="dropSub">или нажми, чтобы выбрать файл · JPG, PNG, WebP</div>
+        </label>
+
+        <div class="upload-row">
+          <input type="text" name="name" maxlength="120" placeholder="Название полки (необязательно)" class="input">
+          <button type="submit" class="btn primary" id="uploadBtn">Оцифровать полку</button>
+        </div>
+      </form>
+      <p class="tiny">Фото остаётся на твоём компьютере: всё работает локально, без облака.
+        Совет: снимай полку прямо, один ряд книг — так автопоиск корешков сработает лучше всего.</p>
+    </section>
+
+    <section class="shelves-section">
+      <div class="section-head">
+        <h2>Мои полки</h2>
+        <span class="muted" id="shelfTotal">{{ shelves|length }}</span>
+      </div>
+
+      {% if shelves %}
+        <div class="shelves-grid">
+          {% for s in shelves %}
+            <a class="shelf-card" href="{{ url_for('shelf_page', shelf_id=s.id) }}">
+              <div class="shelf-thumb">
+                <img src="{{ url_for('static', filename='uploads/' ~ s.photo) }}" alt="Фото полки «{{ s.name }}»">
+                <span class="shelf-badge">
+                  {% set n = s.book_count %}
+                  {{ n }}
+                  {% if n % 10 == 1 and n % 100 != 11 %}книга{% elif 2 <= n % 10 <= 4 and not (12 <= n % 100 <= 14) %}книги{% else %}книг{% endif %}
+                </span>
+              </div>
+              <div class="shelf-card-body">
+                <h3 title="{{ s.name }}">{{ s.name }}</h3>
+                <span class="muted">Открыть полку →</span>
+              </div>
+            </a>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-card">
+          <div class="empty-icon" aria-hidden="true">🪵</div>
+          <p>Пока ни одной полки. Загрузи первое фото — и книги появятся здесь.</p>
+        </div>
+      {% endif %}
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    «Полка» · локальное приложение · Flask + OpenCV + SQLite
+  </footer>
+
+  <script>
+    (function () {
+      const dropzone = document.getElementById('dropzone');
+      const input = document.getElementById('fileInput');
+      const dropSub = document.getElementById('dropSub');
+      const form = document.getElementById('uploadForm');
+      const btn = document.getElementById('uploadBtn');
+
+      function showName(name) {
+        dropSub.textContent = 'Выбрано: ' + name;
+        dropzone.classList.add('has-file');
+      }
+
+      input.addEventListener('change', function () {
+        if (input.files && input.files[0]) showName(input.files[0].name);
+      });
+
+      ['dragenter', 'dragover'].forEach(function (evt) {
+        dropzone.addEventListener(evt, function (e) {
+          e.preventDefault();
+          dropzone.classList.add('dragging');
+        });
+      });
+      ['dragleave', 'drop'].forEach(function (evt) {
+        dropzone.addEventListener(evt, function (e) {
+          e.preventDefault();
+          dropzone.classList.remove('dragging');
+        });
+      });
+      dropzone.addEventListener('drop', function (e) {
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length) {
+          const dt = new DataTransfer();
+          dt.items.add(files[0]);
+          input.files = dt.files;
+          showName(files[0].name);
+        }
+      });
+
+      form.addEventListener('submit', function () {
+        if (!input.files || !input.files.length) return;
+        btn.disabled = true;
+        btn.textContent = 'Анализирую фото…';
+      });
+    })();
+  </script>
+</body>
+</html>
