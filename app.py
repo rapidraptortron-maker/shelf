@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import base64
 import html
+import json
 import re
+import urllib.parse
+import urllib.request
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -103,6 +106,18 @@ def _clean_book_payload(raw: dict, partial: bool = False) -> tuple[dict, str | N
         else:
             data["photo"] = None
 
+    if "cover" in raw:
+        cover = str(raw.get("cover") or "").strip()
+        if PHOTO_RE.match(cover) and (PHOTO_DIR / cover).exists():
+            data["cover"] = cover
+        elif cover.startswith("https://covers.openlibrary.org/") or cover.startswith("https://books.google.com/"):
+            data["cover"] = cover  # will be downloaded on save
+        elif cover == "":
+            data["cover"] = None
+        else:
+            # ignore unknown external URLs for safety
+            data["cover"] = None
+
     return data, None
 
 
@@ -178,6 +193,32 @@ def _save_crop(img: np.ndarray, max_side: int = 1400) -> str:
     if not ok:
         raise ValueError("Не удалось сохранить фото на диск")
     return filename
+
+
+def _download_cover(url: str) -> str | None:
+    """Скачивает обложку по URL и сохраняет локально. Возвращает имя файла."""
+    if not (url.startswith("https://covers.openlibrary.org/") or url.startswith("https://books.google.com/")):
+        return None
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "ShelfApp/1.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = resp.read(2 * 1024 * 1024 + 1)
+        if not data or len(data) > 2 * 1024 * 1024:
+            return None
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            return None
+        return _save_crop(img, max_side=800)
+    except Exception:
+        return None
+
+
+def _resolve_cover(data: dict) -> None:
+    """Если cover — внешний URL, скачивает и заменяет на локальный файл."""
+    cover = data.get("cover")
+    if isinstance(cover, str) and cover.startswith("https://"):
+        local = _download_cover(cover)
+        data["cover"] = local
 
 
 _SMALL_WORDS = {
@@ -438,6 +479,7 @@ def api_create_book():
     data, error = _clean_book_payload(raw)
     if error:
         return jsonify(error=error), 400
+    _resolve_cover(data)
 
     conn = db.connect()
     try:
@@ -453,6 +495,7 @@ def api_update_book(book_id: int):
     data, error = _clean_book_payload(raw, partial=True)
     if error:
         return jsonify(error=error), 400
+    _resolve_cover(data)
 
     conn = db.connect()
     try:

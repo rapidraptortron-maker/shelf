@@ -269,7 +269,7 @@ def _ocr_gray(gray: np.ndarray, psm: str = "7") -> tuple[str, int]:
         if not handle:
             return "", 0
         try:
-            if lib.TessBaseAPIInit3(handle, str(TESSDATA_DIR).encode(), b"rus+eng") != 0:
+            if lib.TessBaseAPIInit3(handle, str(TESSDATA_DIR).encode(), b"rus") != 0:
                 return "", 0
             lib.TessBaseAPISetVariable(handle, b"tessedit_pageseg_mode", psm.encode())
             lib.TessBaseAPISetImage(
@@ -357,22 +357,23 @@ def _try_source(gray: np.ndarray, best: dict, psm: str = "7") -> dict:
         for variant in _variant_images(rotated)[:2]:
             if variant.shape[1] < 40 or variant.shape[0] < 12:
                 continue
-            raw, confidence = _ocr_gray(variant, psm)
-            text = clean_text(raw)
-            letters = len(_LETTERS_RE.findall(text))
-            digits = sum(ch.isdigit() for ch in text)
-            if letters < 2 and digits < 2:
-                continue
-            candidate = {
-                "text": text,
-                "score": _score(text),
-                "confidence": confidence,
-                "rotation": rotation,
-            }
-            if _rank(candidate) > _rank(best):
-                best = candidate
-                if _is_good(best):
-                    return best
+            for mode in (psm, "6"):
+                raw, confidence = _ocr_gray(variant, mode)
+                text = clean_text(raw)
+                letters = len(_LETTERS_RE.findall(text))
+                digits = sum(ch.isdigit() for ch in text)
+                if letters < 2 and digits < 2:
+                    continue
+                candidate = {
+                    "text": text,
+                    "score": _score(text),
+                    "confidence": confidence,
+                    "rotation": rotation,
+                }
+                if _rank(candidate) > _rank(best):
+                    best = candidate
+                    if _is_good(best):
+                        return best
     return best
 
 

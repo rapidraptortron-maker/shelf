@@ -977,65 +977,6 @@
     el.photoInput.click();
   }
 
-  async function recognize(file) {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      toast("Нужен файл изображения: JPG, PNG или WebP");
-      return;
-    }
-
-    el.ocrStatus.classList.remove("hidden");
-    el.dropzone.classList.add("hidden");
-    el.preview.classList.add("hidden");
-    el.save.disabled = true;
-    state.busy = true;
-
-    try {
-      const form = new FormData();
-      form.append("photo", file);
-      const res = await fetch("/api/recognize", { method: "POST", body: form });
-      let data = {};
-      try { data = await res.json(); } catch (_) { /* ignore */ }
-      if (!res.ok) throw new Error(data.error || "Не удалось обработать фото");
-
-      state.pending = data;
-      el.previewImg.src = data.url;
-      el.preview.classList.remove("hidden");
-      el.dropzone.classList.add("hidden");
-      el.replacePhoto.classList.remove("hidden");
-
-      if (data.title) el.title.value = data.title;
-      if (data.author && !el.author.value) el.author.value = data.author;
-      if (data.color) el.color.value = data.color;
-
-      el.ocrNote.textContent = "";
-      if (data.ocr) {
-        const b = document.createElement("b");
-        b.textContent = "Распознано: ";
-        el.ocrNote.append(b, document.createTextNode(`«${data.text}»`));
-        if (data.raw_text && data.raw_text !== data.text) {
-          const hint = document.createElement("span");
-          hint.className = "ocr-raw";
-          hint.textContent = ` (исходник: «${data.raw_text}»)`;
-          el.ocrNote.append(hint);
-        }
-      } else if (data.detected) {
-        el.ocrNote.textContent =
-          "Корешок найден, но текст не распознан — впиши название вручную.";
-      } else {
-        el.ocrNote.textContent =
-          "Корешок не найден на фото — впиши название вручную или сфотографируй ровнее.";
-      }
-    } catch (err) {
-      toast(err.message || "Не удалось обработать фото");
-      el.dropzone.classList.remove("hidden");
-      el.preview.classList.add("hidden");
-    } finally {
-      el.ocrStatus.classList.add("hidden");
-      el.save.disabled = false;
-      state.busy = false;
-    }
-  }
 
   /* ---------------------------------------------------------- сохранение */
 

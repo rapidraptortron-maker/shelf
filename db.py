@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS books (
     color       TEXT    NOT NULL DEFAULT '#6b5b4a',
     ocr_text    TEXT,
     photo       TEXT,
+    cover       TEXT,
     aspect      REAL    NOT NULL DEFAULT 0.12,
     sort_order  INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now', 'localtime'))
@@ -44,6 +45,10 @@ def init_db() -> None:
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        # migration: cover column
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(books)").fetchall()}
+        if "cover" not in cols:
+            conn.execute("ALTER TABLE books ADD COLUMN cover TEXT")
         conn.commit()
     finally:
         conn.close()
@@ -67,8 +72,8 @@ def add_book(conn: sqlite3.Connection, data: dict) -> dict:
     cur = conn.execute(
         """
         INSERT INTO books (title, author, genre, year, status, rating, note,
-                           color, ocr_text, photo, aspect, sort_order)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           color, ocr_text, photo, cover, aspect, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             data["title"],
@@ -81,6 +86,7 @@ def add_book(conn: sqlite3.Connection, data: dict) -> dict:
             data.get("color", "#6b5b4a"),
             data.get("ocr_text"),
             data.get("photo"),
+            data.get("cover"),
             data.get("aspect", 0.12),
             sort_order,
         ),
@@ -91,7 +97,7 @@ def add_book(conn: sqlite3.Connection, data: dict) -> dict:
 
 ALLOWED_FIELDS = {
     "title", "author", "genre", "year", "status", "rating", "note",
-    "color", "ocr_text", "photo", "aspect",
+    "color", "ocr_text", "photo", "cover", "aspect",
 }
 
 
