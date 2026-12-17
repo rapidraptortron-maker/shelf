@@ -797,3 +797,20 @@ input[type="color"] {
   .batch-item { grid-template-columns: 24px 40px 1fr auto; gap:8px; }
   .batch-head { flex-direction: column; }
 }
+
+/* --- поиск в интернете / обложка --- */
+.lookup-block { margin: -4px 0 14px; }
+.lookup-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.lookup-results { margin-top:10px; display:flex; flex-direction:column; gap:8px; }
+.lookup-item {
+  display:grid; grid-template-columns: 40px 1fr auto; gap:10px; align-items:center;
+  padding:8px; border:1px solid var(--line-soft); border-radius:10px; background: rgba(255,255,255,0.02);
+  cursor:pointer;
+}
+.lookup-item:hover { border-color: var(--line); background: rgba(217,164,65,0.06); }
+.lookup-cover { width:40px; height:56px; object-fit:cover; border-radius:4px; background:#0f0c09; border:1px solid var(--line); }
+.lookup-title { font-size:14px; color:var(--ink); }
+.lookup-meta { font-size:12px; color:var(--muted); margin-top:2px; }
+.cover-preview { margin-top:10px; display:flex; gap:10px; align-items:center; }
+.cover-preview img { width:56px; height:80px; object-fit:cover; border-radius:6px; border:1px solid var(--line); background:#0f0c09; }
+.cover-meta { display:flex; flex-direction:column; gap:6px; }

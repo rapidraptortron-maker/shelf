@@ -3,7 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#14110e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Полка — цифровой двойник книжной полки</title>
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+  <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icon.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
@@ -174,6 +180,20 @@
         <label for="fTitle">Название</label>
         <input class="input" id="fTitle" maxlength="300" required
                placeholder="Например, «Мастер и Маргарита»">
+      </div>
+      <div class="lookup-block">
+        <div class="lookup-row">
+          <button type="button" class="btn small ghost" id="lookupBtn">Найти в интернете</button>
+          <span class="tiny muted" id="lookupStatus"></span>
+        </div>
+        <div class="lookup-results hidden" id="lookupResults"></div>
+        <div class="cover-preview hidden" id="coverPreview">
+          <img id="coverImg" alt="Обложка">
+          <div class="cover-meta">
+            <div class="tiny muted">Обложка (сохранится локально)</div>
+            <button type="button" class="btn small ghost" id="removeCoverBtn">Убрать</button>
+          </div>
+        </div>
       </div>
       <div class="grid2">
         <div class="field">

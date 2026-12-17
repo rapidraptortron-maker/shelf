@@ -47,6 +47,12 @@
     batchProgress: $("batchProgress"),
     batchAddBtn: $("batchAddBtn"),
     batchClearBtn: $("batchClearBtn"),
+    lookupBtn: $("lookupBtn"),
+    lookupStatus: $("lookupStatus"),
+    lookupResults: $("lookupResults"),
+    coverPreview: $("coverPreview"),
+    coverImg: $("coverImg"),
+    removeCoverBtn: $("removeCoverBtn"),
     photoInput: $("photoInput"),
     form: $("bookForm"),
     title: $("fTitle"),
@@ -89,6 +95,7 @@
     drag: null,
     suppressClickUntil: 0,
     batch: [],
+    cover: null, // local filename or external url (downloaded on save)
   };
 
   /* ---------------------------------------------------------- утилиты */
@@ -496,6 +503,12 @@
     state.frameBox = null;
     state.frameDrag = null;
     clearBatch();
+    state.cover = null;
+    el.coverPreview.classList.add("hidden");
+    el.coverImg.removeAttribute("src");
+    el.lookupResults.classList.add("hidden");
+    el.lookupResults.textContent = "";
+    el.lookupStatus.textContent = "";
   }
 
   function openAdd() {
@@ -532,6 +545,11 @@
     el.color.value = /^#[0-9a-f]{6}$/i.test(book.color || "") ? book.color : "#5b6b8c";
     setStatus(book.status || "unread");
     setRating(Number(book.rating) || 0);
+    state.cover = book.cover || null;
+    if (state.cover) {
+      el.coverImg.src = `/static/uploads/books/${state.cover}`;
+      el.coverPreview.classList.remove("hidden");
+    }
 
     el.modalTitle.textContent = "Книга";
     el.save.textContent = "Сохранить";
@@ -1000,6 +1018,7 @@
       ocr_text: state.pending
         ? (state.pending.raw_text || state.pending.text || null)
         : (base?.ocr_text ?? null),
+      cover: state.cover || null,
     };
   }
 
@@ -1369,6 +1388,101 @@
     }
   });
 
+  /* ---------------------------------------------------------- поиск в интернете */
+
+  function showCover(cover) {
+    state.cover = cover || null;
+    if (state.cover) {
+      const src = state.cover.startsWith("http")
+        ? state.cover
+        : `/static/uploads/books/${state.cover}`;
+      el.coverImg.src = src;
+      el.coverPreview.classList.remove("hidden");
+    } else {
+      el.coverImg.removeAttribute("src");
+      el.coverPreview.classList.add("hidden");
+    }
+  }
+
+  function renderLookupResults(items) {
+    el.lookupResults.textContent = "";
+    if (!items.length) {
+      el.lookupResults.classList.add("hidden");
+      return;
+    }
+    el.lookupResults.classList.remove("hidden");
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "lookup-item";
+
+      const img = document.createElement("img");
+      img.className = "lookup-cover";
+      if (item.cover) img.src = item.cover;
+      img.alt = "";
+
+      const body = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "lookup-title";
+      title.textContent = item.title || "Без названия";
+      const meta = document.createElement("div");
+      meta.className = "lookup-meta";
+      const bits = [item.author, item.year ? String(item.year) : "", item.pages ? `${item.pages} стр.` : ""].filter(Boolean);
+      meta.textContent = bits.join(" · ");
+      body.append(title, meta);
+
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "btn small ghost";
+      action.textContent = "Выбрать";
+
+      row.append(img, body, action);
+      row.addEventListener("click", () => {
+        if (item.title) el.title.value = item.title;
+        if (item.author && !el.author.value) el.author.value = item.author;
+        if (item.year && !el.year.value) el.year.value = item.year;
+        if (item.genre && !el.genre.value) el.genre.value = item.genre;
+        if (item.cover) showCover(item.cover);
+        el.lookupStatus.textContent = "Данные подставлены — можно поправить и сохранить";
+        el.lookupResults.classList.add("hidden");
+      });
+      el.lookupResults.appendChild(row);
+    }
+  }
+
+  async function lookupBook() {
+    const title = el.title.value.trim();
+    const author = el.author.value.trim();
+    const q = [title, author].filter(Boolean).join(" ");
+    if (q.length < 2) {
+      toast("Введи название книги для поиска");
+      el.title.focus();
+      return;
+    }
+
+    el.lookupBtn.disabled = true;
+    el.lookupStatus.textContent = "Ищу в интернете…";
+    el.lookupResults.classList.add("hidden");
+    el.lookupResults.textContent = "";
+    try {
+      const params = new URLSearchParams({ title, author });
+      const res = await fetch(`/api/lookup?${params.toString()}`);
+      let data = {};
+      try { data = await res.json(); } catch (_) {}
+      if (!res.ok) throw new Error(data.error || "Не удалось выполнить поиск");
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (!items.length) {
+        el.lookupStatus.textContent = "Ничего не найдено";
+        return;
+      }
+      el.lookupStatus.textContent = `Найдено: ${items.length}`;
+      renderLookupResults(items);
+    } catch (err) {
+      el.lookupStatus.textContent = err.message || "Ошибка поиска";
+    } finally {
+      el.lookupBtn.disabled = false;
+    }
+  }
+
   /* ---------------------------------------------------------- события */
 
   el.add.addEventListener("click", openAdd);
@@ -1474,6 +1588,9 @@
     el.ocrNote.textContent = "";
     toast("Список очищен");
   });
+
+  el.lookupBtn.addEventListener("click", lookupBook);
+  el.removeCoverBtn.addEventListener("click", () => showCover(null));
 
   async function recognizeMultiFromCurrent() {
     if (!state.lastFile) {
@@ -1585,4 +1702,10 @@
   /* ---------------------------------------------------------- старт */
 
   renderAll();
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+  }
 })();

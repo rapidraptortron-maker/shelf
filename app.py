@@ -551,6 +551,53 @@ def api_reorder_books():
     return jsonify(books=books)
 
 
+# ------------------------------------------------------------------- lookup
+
+@app.get("/api/lookup")
+def api_lookup():
+    title = (request.args.get("title") or "").strip()
+    author = (request.args.get("author") or "").strip()
+    q = " ".join(part for part in (title, author) if part).strip()
+    if len(q) < 2:
+        return jsonify(error="Введите название книги"), 400
+
+    params = {
+        "q": q,
+        "limit": "6",
+        "fields": "title,author_name,first_publish_year,cover_i,isbn,subject,number_of_pages_median",
+        "lang": "ru",
+    }
+    url = "https://openlibrary.org/search.json?" + urllib.parse.urlencode(params)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "ShelfApp/1.0 (local library app)"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            payload = json.loads(resp.read().decode("utf-8", "ignore"))
+    except Exception:
+        return jsonify(error="Не удалось получить данные из интернета"), 502
+
+    items = []
+    for doc in (payload.get("docs") or [])[:6]:
+        cover_i = doc.get("cover_i")
+        cover = f"https://covers.openlibrary.org/b/id/{cover_i}-M.jpg" if cover_i else None
+        authors = doc.get("author_name") or []
+        subjects = doc.get("subject") or []
+        # pick a short genre-like subject
+        genre = ""
+        for s in subjects:
+            if isinstance(s, str) and 3 <= len(s) <= 40:
+                genre = s
+                break
+        items.append({
+            "title": (doc.get("title") or "").strip(),
+            "author": ", ".join(authors[:2]).strip(),
+            "year": doc.get("first_publish_year"),
+            "genre": genre,
+            "cover": cover,
+            "pages": doc.get("number_of_pages_median"),
+        })
+    return jsonify(items=items)
+
+
 # ------------------------------------------------------------------- export
 
 def _pack_rows(books: list[dict], width: int = 1040, row_h: int = 210) -> list[list[tuple[dict, int]]]:
@@ -593,6 +640,15 @@ def export_catalog():
             return ""
         return base64.b64encode(path.read_bytes()).decode("ascii")
 
+    def cover_b64(book: dict) -> str:
+        name = book.get("cover")
+        if not name or not PHOTO_RE.match(name):
+            return ""
+        path = PHOTO_DIR / name
+        if not path.exists():
+            return ""
+        return base64.b64encode(path.read_bytes()).decode("ascii")
+
     # --- полка
     shelf_rows = []
     for row in _pack_rows(books):
@@ -616,10 +672,12 @@ def export_catalog():
     status_label = {"read": "прочитано", "reading": "читаю", "unread": "не прочитано"}
     for book in books:
         b64 = photo_b64(book)
-        strip = (
-            f'<img class="strip" src="data:image/jpeg;base64,{b64}" alt="Корешок книги">'
-            if b64 else ""
-        )
+        c64 = cover_b64(book)
+        strip = ""
+        if c64:
+            strip = f'<img class="strip cover" src="data:image/jpeg;base64,{c64}" alt="Обложка книги">'
+        elif b64:
+            strip = f'<img class="strip" src="data:image/jpeg;base64,{b64}" alt="Корешок книги">'
         meta = " · ".join(
             part for part in (
                 e(book["genre"]) if book.get("genre") else "",
@@ -684,6 +742,7 @@ def export_catalog():
            border-radius:14px; padding:16px; overflow:hidden; }}
   .strip {{ display:block; width:100%; max-height:74px; object-fit:contain;
             background:#0f0c09; border-radius:6px; margin-bottom:12px; }}
+  .strip.cover {{ max-height:180px; object-fit:cover; }}
   .card h3 {{ margin:0 0 4px; font-size:17px; font-family:Georgia,serif; }}
   .author {{ color:var(--muted); font-size:14px; }}
   .meta {{ color:var(--muted); font-size:13px; margin-top:2px; }}
@@ -729,6 +788,13 @@ def export_catalog():
     )
 
 
+# ------------------------------------------------------------------- PWA
+
+@app.get("/sw.js")
+def service_worker():
+    return app.send_static_file("sw.js"), 200, {"Content-Type": "application/javascript", "Service-Worker-Allowed": "/"}
+
+
 # ------------------------------------------------------------------- errors
 
 @app.errorhandler(404)
@@ -745,4 +811,4 @@ def too_large(_):
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000)
+    app.run(host="0.0.0.0", port=5000)

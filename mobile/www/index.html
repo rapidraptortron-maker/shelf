@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#14110e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Полка — цифровой двойник книжной полки</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="glow"></div>
+
+<header class="topbar">
+  <a class="brand" href="#">
+    <span class="brand-mark">📚</span>
+    <span>Полка</span>
+  </a>
+
+  <div class="search-wrap">
+    <span class="search-icon">⌕</span>
+    <input id="search" class="input search" type="search" autocomplete="off"
+           placeholder="Поиск по названию, автору, жанру…" aria-label="Поиск по полке">
+  </div>
+
+  <div class="topbar-actions">
+    <button class="btn ghost" id="exportBtn">
+      <span class="wide">Скачать каталог</span><span class="narrow">Каталог</span>
+    </button>
+    <button class="btn primary" id="addBookBtn">＋<span class="wide"> Добавить книгу</span><span class="narrow"> Книга</span></button>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="page-head">
+    <div class="page-title">
+      <h1>Моя полка</h1>
+      <p class="sub">Сфотографируй корешок книги — приложение распознает название,
+        заберёт цвет и поставит книгу на полку.</p>
+    </div>
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section class="shelf-controls" aria-label="Сортировка и фильтры">
+    <div class="controls-left">
+      <label class="control">
+        <span>Сортировка</span>
+        <select class="input select" id="sortBy">
+          <option value="manual">Вручную</option>
+          <option value="title">Название</option>
+          <option value="author">Автор</option>
+          <option value="year">Год</option>
+          <option value="rating">Оценка</option>
+        </select>
+      </label>
+      <button type="button" class="btn small ghost sort-dir" id="sortDirBtn" title="Направление сортировки">↑</button>
+      <label class="control">
+        <span>Статус</span>
+        <select class="input select" id="filterStatus">
+          <option value="all">Все</option>
+          <option value="unread">Не прочитано</option>
+          <option value="reading">Читаю</option>
+          <option value="read">Прочитано</option>
+        </select>
+      </label>
+      <label class="control">
+        <span>Жанр</span>
+        <select class="input select" id="filterGenre">
+          <option value="all">Все жанры</option>
+        </select>
+      </label>
+    </div>
+    <div class="controls-right">
+      <button type="button" class="btn small ghost hidden" id="resetFiltersBtn">Сбросить</button>
+      <div class="search-info" id="searchInfo"></div>
+    </div>
+  </section>
+
+  <section class="shelf-frame" aria-label="Виртуальная книжная полка">
+    <div class="shelf-rows" id="shelfRows"></div>
+    <div class="shelf-empty hidden" id="shelfEmpty">
+      <div class="empty-icon">📖</div>
+      <h2>Полка пока пуста</h2>
+      <p>Добавь первую книгу: сфотографируй корешок — и она появится здесь.</p>
+      <button class="btn primary" id="emptyAddBtn">＋ Добавить книгу</button>
+    </div>
+    <div class="shelf-empty hidden" id="filterEmpty">
+      <div class="empty-icon">🔎</div>
+      <h2>Ничего не нашлось</h2>
+      <p>По текущим фильтрам книг нет. Попробуй сбросить фильтры или поиск.</p>
+      <button class="btn ghost" id="filterEmptyResetBtn">Сбросить фильтры</button>
+    </div>
+  </section>
+
+  <section class="panel hidden" id="aboutPanel">
+    <div class="panel-head">
+      <h2>Что на полке</h2>
+      <span class="muted tiny" id="ocrHint"></span>
+    </div>
+    <div class="chips-row" id="genreChips"></div>
+    <div class="top-authors" id="topAuthors"></div>
+  </section>
+
+  <footer class="site-footer">
+    «Полка» — цифровой двойник домашней библиотеки. Данные хранятся в твоём браузере на этом устройстве. Интернет не нужен.
+  </footer>
+</main>
+
+<div class="modal-backdrop hidden" id="bookModal" role="dialog" aria-modal="true"
+     aria-labelledby="modalTitle">
+  <div class="modal">
+    <h3 id="modalTitle">Новая книга</h3>
+
+    <div class="photo-block" id="photoBlock">
+      <div class="dropzone" id="dropzone" role="button" tabindex="0"
+           aria-label="Загрузить фото корешка">
+        <input type="file" id="photoInput" accept="image/jpeg,image/png,image/webp" multiple>
+        <div class="drop-inner" id="dropInner">
+          <div class="drop-icon">📷</div>
+          <div class="drop-title">Фото корешка</div>
+          <div class="drop-sub">Нажми или выбери фото корешка (название впиши вручную)</div>
+        </div>
+      </div>
+      <div class="drop-preview hidden" id="dropPreview">
+        <img id="previewImg" alt="Корешок книги">
+        <div class="preview-side">
+          <div class="ocr-note" id="ocrNote"></div>
+          <div class="preview-actions">
+            <button type="button" class="btn small ghost" id="manualFrameBtn">Обвести вручную</button>
+            <button type="button" class="btn small ghost" id="multiDetectBtn">Найти все книги на фото</button>
+            <button type="button" class="btn small ghost" id="replacePhotoBtn">Другое фото</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="frame-editor hidden" id="frameEditor">
+        <div class="frame-hint">Обведи корешок пальцем или мышью. Можно перетащить рамку.</div>
+        <div class="frame-stage" id="frameStage">
+          <img id="frameImg" alt="Фото для обводки">
+          <div class="frame-box" id="frameBox">
+            <span class="frame-handle nw" data-handle="nw"></span>
+            <span class="frame-handle ne" data-handle="ne"></span>
+            <span class="frame-handle sw" data-handle="sw"></span>
+            <span class="frame-handle se" data-handle="se"></span>
+          </div>
+        </div>
+        <div class="frame-actions">
+          <button type="button" class="btn small ghost" id="cancelFrameBtn">Отмена</button>
+          <button type="button" class="btn small primary" id="applyFrameBtn">Распознать выделенное</button>
+        </div>
+      </div>
+
+      <div class="batch-panel hidden" id="batchPanel">
+        <div class="batch-head">
+          <div>
+            <div class="batch-title">Распознано несколько книг</div>
+            <div class="tiny muted">Проверь названия, сними лишнее и добавь всё разом.</div>
+          </div>
+          <div class="batch-progress" id="batchProgress"></div>
+        </div>
+        <div class="batch-list" id="batchList"></div>
+        <div class="batch-actions">
+          <button type="button" class="btn small ghost" id="batchClearBtn">Очистить</button>
+          <button type="button" class="btn small primary" id="batchAddBtn">Добавить выбранные</button>
+        </div>
+      </div>
+
+      <div class="ocr-status hidden" id="ocrStatus">
+        <span class="spinner"></span> Распознаю текст на корешке…
+      </div>
+    </div>
+
+    <form id="bookForm" autocomplete="off">
+      <div class="field">
+        <label for="fTitle">Название</label>
+        <input class="input" id="fTitle" maxlength="300" required
+               placeholder="Например, «Мастер и Маргарита»">
+      </div>
+      <div class="lookup-block">
+        <div class="lookup-row">
+          <button type="button" class="btn small ghost" id="lookupBtn">Найти в интернете</button>
+          <span class="tiny muted" id="lookupStatus"></span>
+        </div>
+        <div class="lookup-results hidden" id="lookupResults"></div>
+        <div class="cover-preview hidden" id="coverPreview">
+          <img id="coverImg" alt="Обложка">
+          <div class="cover-meta">
+            <div class="tiny muted">Обложка (сохранится локально)</div>
+            <button type="button" class="btn small ghost" id="removeCoverBtn">Убрать</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label for="fAuthor">Автор</label>
+          <input class="input" id="fAuthor" maxlength="200" placeholder="Михаил Булгаков">
+        </div>
+        <div class="field">
+          <label for="fGenre">Жанр</label>
+          <input class="input" id="fGenre" maxlength="100" placeholder="Роман">
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label for="fYear">Год</label>
+          <input class="input" id="fYear" type="number" min="0" max="2100" placeholder="1967">
+        </div>
+        <div class="field">
+          <label>Статус</label>
+          <div class="segmented" id="statusGroup">
+            <button type="button" data-status="unread">Не прочитано</button>
+            <button type="button" data-status="reading">Читаю</button>
+            <button type="button" data-status="read">Прочитано</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label>Оценка</label>
+          <div class="stars-input" id="ratingGroup">
+            <button type="button" data-rating="1" aria-label="1 звезда">★</button>
+            <button type="button" data-rating="2" aria-label="2 звезды">★</button>
+            <button type="button" data-rating="3" aria-label="3 звезды">★</button>
+            <button type="button" data-rating="4" aria-label="4 звезды">★</button>
+            <button type="button" data-rating="5" aria-label="5 звёзд">★</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="fColor">Цвет корешка</label>
+          <div class="color-row">
+            <input type="color" id="fColor" value="#5b6b8c">
+            <span class="tiny">подставляется с фото</span>
+          </div>
+        </div>
+      </div>
+      <div class="field">
+        <label for="fNote">Заметка</label>
+        <textarea class="input" id="fNote" maxlength="2000" rows="2"
+                  placeholder="Мысли о книге, цитата, кому дал почитать…"></textarea>
+      </div>
+    </form>
+
+    <div class="modal-actions">
+      <button class="btn danger-ghost hidden" id="deleteBookBtn">Удалить</button>
+      <div class="spacer"></div>
+      <button class="btn ghost" id="cancelBtn">Отмена</button>
+      <button class="btn primary" id="saveBookBtn">Добавить на полку</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+
+<noscript>
+  <p style="text-align:center;color:#a99a86">Для работы полки нужен JavaScript.</p>
+</noscript>
+
+<script>window.OCR_AVAILABLE = false;</script>
+<script src="app-standalone.js"></script>
+</body>
+</html>
